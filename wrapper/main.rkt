@@ -25,7 +25,6 @@
                [(subprocess subprocess/merged)
                 (-> #f #f 'stdout Path Path-String *
                     (Values Subprocess Input-Port Output-Port #f))])
-(require/typed toml [parse-toml (-> String (HashTable Symbol Any))])
 
 (require/typed web-server/private/connection-manager
                [#:opaque Connection connection?])
@@ -981,7 +980,7 @@
 
 ;; Manifest
 
-(define manifest-name "arb.toml")
+(define manifest-name "arb.json")
 
 (: read-manifest (-> Path (Listof String)))
 (define (read-manifest root)
@@ -991,8 +990,8 @@
                                                    "~a: ~a"
                                                    manifest-name
                                                    (exn-message e)))])
-      (parse-toml (file->string (build-path root manifest-name)))))
-  (define globs (hash-ref table 'sources #f))
+      (call-with-input-file (build-path root manifest-name) read-json)))
+  (define globs (and (hash? table) (hash-ref table 'sources #f)))
   (if (and (list? globs) (andmap string? globs))
       globs
       (raise-user-error 'arb
@@ -1040,7 +1039,7 @@
 
 ;; Helpers
 
-;; Walk up the directory tree looking for the first arb.toml manifest file.
+;; Walk up the directory tree looking for the first arb.json manifest file.
 (: find-project-root (-> Path Path))
 (define (find-project-root directory)
   (define-values (parent _name _directory?) (split-path directory))

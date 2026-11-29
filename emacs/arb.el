@@ -4,9 +4,8 @@
 (require 'seq)
 (require 'subr-x)
 (require 'treesit)
-(require 'tomlparse)
 
-(defconst arb--project-marker "arb.toml"
+(defconst arb--project-marker "arb.json"
   "The manifest, at the root of an arb project.")
 
 ;;; Base-36 ids (shared namespace across notes and subnodes)
@@ -38,11 +37,17 @@ inside an arb project."
 
 (defun arb--source-globs (&optional root)
   "Return the source glob strings from ROOT's manifest."
-  (let* ((manifest (tomlparse-file
-                    (expand-file-name arb--project-marker
-                                      (or root (arb--project-root)))
-                    :object-type 'alist))
-         (sources (alist-get 'sources manifest)))
+  (let* ((file (expand-file-name arb--project-marker
+                                 (or root (arb--project-root))))
+         (manifest (with-temp-buffer
+                     (insert-file-contents file)
+                     (condition-case err
+                         (json-parse-buffer)
+                       (json-error
+                        (user-error "%s: %s" arb--project-marker
+                                    (error-message-string err))))))
+         (sources (and (hash-table-p manifest)
+                       (gethash "sources" manifest))))
     (unless (and (vectorp sources) (seq-every-p #'stringp sources))
       (user-error "%s: sources must be an array of strings"
                   arb--project-marker))
