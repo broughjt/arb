@@ -637,12 +637,30 @@ encloses its declaration through the end of its body."
         (push (match-string-no-properties 0) lines))
       (nreverse lines))))
 
+(defun arb--barb-module-file (module root)
+  "Return the source file for the Agda MODULE under Barb source in ROOT."
+  (expand-file-name (concat (replace-regexp-in-string "\\." "/" module)
+                            ".lagda.typ")
+                    (arb--barb-source-root root)))
+
+(defun arb--barb-module-header (id module)
+  "Return the source of a module node with ID for MODULE, up to its imports."
+  (format (concat "#import \"@local/notes:0.1.0\": *\n"
+                  "#import \"/hott.typ\": *\n\n"
+                  "#show: node.with(\n"
+                  "  \"%s\",\n"
+                  "  [`%s`],\n"
+                  "  taxon: \"module\"\n"
+                  ")\n\n"
+                  "```agda\n"
+                  "module %s where\n\n")
+          id module module))
+
 (defun arb--barb-create-scratch-file (scratch-file scratch-id module imports)
   "Create SCRATCH-FILE with SCRATCH-ID, MODULE, and IMPORTS."
   (make-directory (file-name-directory scratch-file) t)
   (with-temp-file scratch-file
-    (insert (format "#import \"@local/notes:0.1.0\": *\n#import \"/hott.typ\": *\n\n#show: node.with(\"%s\", [`Scratch.%s`], taxon: \"module\")\n```agda\nmodule Scratch.%s where\n\n"
-                    scratch-id module module))
+    (insert (arb--barb-module-header scratch-id (concat "Scratch." module)))
     (when imports
       (insert (string-join imports "\n") "\n"))
     (insert "```\n\n")))
@@ -838,6 +856,37 @@ flush-left; prose can still be indented manually or by `typst-ts-mode'."
     (insert (format "#subnode(\"%s\", [%s])[\n\n]\n" id title))
     (forward-line -2)
     (end-of-line)))
+
+(defun arb-new-barb-module (module)
+  "Create the Barb module node for the Agda MODULE and visit it.
+Prompt with the current live Barb module's parent namespace as initial input.
+Leave point on the blank line after the module declaration, where the
+imports go.  The new module is not added to Barb.lagda.typ."
+  (interactive
+   (let* ((root (arb--project-root))
+          (file buffer-file-name)
+          (current (and file
+                        (string-match-p "\\.lagda\\.typ\\'" file)
+                        (arb--file-in-directory-p
+                         file (arb--barb-source-root root))
+                        (arb--barb-module-path file root)))
+          (namespace (and current
+                          (string-match "\\`\\(.*\\.\\)[^.]+\\'" current)
+                          (match-string 1 current))))
+     (list (read-string "Barb module: " namespace))))
+  (unless (string-match-p "\\`[^.[:space:]/]+\\(?:\\.[^.[:space:]/]+\\)*\\'"
+                          module)
+    (user-error "Not a module name: %s" module))
+  (let* ((root (arb--project-root))
+         (path (arb--barb-module-file module root))
+         (header (arb--barb-module-header (arb--next-id root) module)))
+    (when (file-exists-p path)
+      (user-error "Module file already exists: %s" path))
+    (make-directory (file-name-directory path) t)
+    (with-temp-file path
+      (insert header "```\n"))
+    (find-file path)
+    (goto-char (length header))))
 
 ;;; Indentation
 
