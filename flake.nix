@@ -11,7 +11,14 @@
   };
 
   outputs = { self, nixpkgs, flake-utils, agda }:
-    flake-utils.lib.eachDefaultSystem (system:
+    let
+      # Replaces the package set's Agda with 2.9.0 until nixpkgs has it.
+      agda_2_9 = import ./nix/agda_2_9.nix agda;
+    in
+    {
+      overlays.agda_2_9 = agda_2_9;
+    }
+    // flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
 
@@ -98,29 +105,7 @@
               }
             ]);
 
-        # Agda 2.9.0, with the changes nixpkgs makes to its own Agda.
-        haskellPackages = pkgs.haskellPackages.override {
-          overrides = self: super: {
-            Agda = pkgs.lib.pipe (self.callCabal2nix "Agda" agda { }) (with pkgs.haskell.lib.compose; [
-              (enableCabalFlag "optimise-heavily")
-              (enableCabalFlag "debug")
-              (overrideCabal (drv: {
-                mainProgram = "agda";
-                postInstall = drv.postInstall or "" + ''
-                  agdaExe=''${bin:-$out}/bin/agda
-                  (cd "$("$agdaExe" --print-agda-data-dir)/lib/prim" && "$agdaExe" --build-library)
-                '';
-              }))
-              enableSeparateBinOutput
-              # Nothing here uses the profiling libraries, the documentation or
-              # the test suite, and building them would more than double the
-              # build time.
-              disableLibraryProfiling
-              dontHaddock
-              dontCheck
-            ]);
-          };
-        };
+        inherit (pkgs.extend agda_2_9) haskellPackages;
 
         agda-annotate = pkgs.haskell.lib.justStaticExecutables
           (haskellPackages.callCabal2nix "agda-annotate" ./agda-annotate { });
