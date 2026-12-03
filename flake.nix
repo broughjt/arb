@@ -110,41 +110,18 @@
         agda-annotate = pkgs.haskell.lib.justStaticExecutables
           (haskellPackages.callCabal2nix "agda-annotate" ./agda-annotate { });
 
-        arb = pkgs.stdenvNoCC.mkDerivation {
-          name = "arb";
-          src = ./wrapper;
-          nativeBuildInputs = with pkgs; [ racket makeWrapper removeReferencesTo ];
-
-          buildPhase = ''
-            runHook preBuild
-            export HOME=$TMPDIR
-            raco exe -o arb main.rkt
-            raco distribute dist arb
-            runHook postBuild
-          '';
-
-          installPhase = ''
-            runHook preInstall
-            cp -r dist/. $out
-            wrapProgram $out/bin/arb \
-              --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.typst agda-annotate pkgs.pagefind ]} \
-              --set TYPST_PACKAGE_PATH ${localPackages} \
-              --set TYPST_PACKAGE_CACHE_PATH ${typstUniversePackages}
-            runHook postInstall
-          '';
-
-          # The `raco distribute` command makes the executable self-contained,
-          # but compiled code keeps source paths into Racket. Nothing reads them
-          # at run time, so remove them to keep the full distribution, GTK
-          # included, out of the closure.
-          postFixup = ''
-            find $out -type f -exec remove-references-to -t ${pkgs.racket} {} +
-          '';
-          disallowedReferences = [ pkgs.racket ];
+        arb = pkgs.rustPlatform.buildRustPackage {
+          pname = "arb";
+          inherit ((pkgs.lib.importTOML ./cli/Cargo.toml).package) version;
+          src = ./cli;
+          cargoLock.lockFile = ./cli/Cargo.lock;
 
           doInstallCheck = true;
           installCheckPhase = ''
-            $out/bin/arb --help | grep -q 'build  build the site'
+            runHook preInstallCheck
+            greeting="$($out/bin/arb)"
+            test "$greeting" = 'Hello, world!'
+            runHook postInstallCheck
           '';
         };
 
@@ -177,11 +154,13 @@
           agda = haskellPackages.Agda.bin;
         };
 
-        devShells.default = pkgs.mkShellNoCC {
+        devShells.default = pkgs.mkShell {
           packages = with pkgs; [
             arb
             self.packages.${system}.agda
-            racket
+            cargo
+            rustc
+            rustfmt
             typst
           ];
 

@@ -1,3 +1,4 @@
 /.scratch/
 .direnv/
 compiled/
+/cli/target/
