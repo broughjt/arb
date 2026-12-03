@@ -8,3 +8,7 @@ typst = "=0.15.1"
 typst-bundle = "=0.15.1"
 typst-kit = "=0.15.1"
 typst-syntax = "=0.15.1"
+
+# Unoptimized Typst is too slow to run on a real site.
+[profile.dev.package."*"]
+opt-level = 2

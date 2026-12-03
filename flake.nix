@@ -4,13 +4,14 @@
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    crane.url = "github:ipetkov/crane";
     agda = {
       url = "github:agda/agda/v2.9.0";
       flake = false;
     };
   };
 
-  outputs = { self, nixpkgs, flake-utils, agda }:
+  outputs = { self, nixpkgs, flake-utils, crane, agda }:
     let
       # Replaces the package set's Agda with 2.9.0 until nixpkgs has it.
       agda_2_9 = import ./nix/agda_2_9.nix agda;
@@ -110,11 +111,17 @@
         agda-annotate = pkgs.haskell.lib.justStaticExecutables
           (haskellPackages.callCabal2nix "agda-annotate" ./agda-annotate { });
 
-        arb = pkgs.rustPlatform.buildRustPackage {
-          pname = "arb";
-          inherit ((pkgs.lib.importTOML ./cli/Cargo.toml).package) version;
-          src = ./cli;
-          cargoLock.lockFile = ./cli/Cargo.lock;
+        craneLib = crane.mkLib pkgs;
+
+        arbArguments = {
+          src = craneLib.cleanCargoSource ./cli;
+          strictDeps = true;
+        };
+
+        # The dependencies are a derivation of their own, so that a change to
+        # arb's source does not recompile Typst.
+        arb = craneLib.buildPackage (arbArguments // {
+          cargoArtifacts = craneLib.buildDepsOnly arbArguments;
 
           doInstallCheck = true;
           installCheckPhase = ''
@@ -123,7 +130,7 @@
             test "$greeting" = 'Hello, world!'
             runHook postInstallCheck
           '';
-        };
+        });
 
         # The site built by `arb build` from `src`, a source tree with the
         # marker file at its root.
@@ -154,13 +161,10 @@
           agda = haskellPackages.Agda.bin;
         };
 
-        devShells.default = pkgs.mkShell {
+        devShells.default = craneLib.devShell {
           packages = with pkgs; [
-            arb
             self.packages.${system}.agda
-            cargo
-            rustc
-            rustfmt
+            rust-analyzer
             typst
           ];
 
