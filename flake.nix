@@ -145,7 +145,7 @@
           '';
           installPhase = ''
             runHook preInstall
-            cp -r build $out
+            cp -r build/site $out
             runHook postInstall
           '';
         };
