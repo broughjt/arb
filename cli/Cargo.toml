@@ -2,3 +2,9 @@
 name = "arb"
 version = "0.1.0"
 edition = "2024"
+
+[dependencies]
+typst = "=0.15.1"
+typst-bundle = "=0.15.1"
+typst-kit = "=0.15.1"
+typst-syntax = "=0.15.1"
