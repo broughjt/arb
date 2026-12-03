@@ -1,11 +1,11 @@
 mod manifest;
 
 use std::env;
+use std::error::Error;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use crate::manifest::{Manifest, find_project_root};
@@ -19,24 +19,24 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("arb: {error:#}");
+            eprintln!("arb: {error}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn build() -> Result<()> {
+fn build() -> Result<(), Box<dyn Error>> {
     let directory = env::current_dir()?;
     let root = find_project_root(&directory)?;
     let output = root.join("build");
-    fs::create_dir_all(&output).context("build")?;
+    fs::create_dir_all(&output)?;
     // Wait for any other build to finish by grabbing a lock on the `build.lock`
     // file. It is important that the lock file is not deleted on `arb clean` or
     // otherwise. Locks are tied to the file itself (its inode), not to its
     // path, and so if the file is deleted, a different process can come along,
     // see that nothing is there, and take a lock on a new file it creates.
-    let lock = File::create(output.join("build.lock")).context("build/build.lock")?;
-    lock.lock().context("build/build.lock")?;
+    let lock = File::create(output.join("build.lock"))?;
+    lock.lock()?;
 
     // Read the sources only once we hold the lock, since they may change while
     // we wait for it.
@@ -44,24 +44,22 @@ fn build() -> Result<()> {
 
     let workspace = output.join("build");
     if workspace.exists() {
-        fs::remove_dir_all(&workspace).context("build/build")?;
+        fs::remove_dir_all(&workspace)?;
     }
-    fs::create_dir(&workspace).context("build/build")?;
+    fs::create_dir(&workspace)?;
     write_sources(&sources, &workspace.join("sources.txt"))?;
 
     unimplemented!("arb build, after writing the sources")
 }
 
-fn write_sources(sources: &[PathBuf], path: &Path) -> Result<()> {
+fn write_sources(sources: &[PathBuf], path: &Path) -> Result<(), Box<dyn Error>> {
     let mut buffer = String::new();
     for source in sources {
-        let string = source
-            .to_str()
-            .with_context(|| format!("{} is not UTF-8", source.display()))?;
+        let string = source.to_str().ok_or("a source path is not UTF-8")?;
         buffer.push_str(string);
         buffer.push('\n');
     }
-    fs::write(path, buffer).with_context(|| path.display().to_string())
+    Ok(fs::write(path, buffer)?)
 }
 
 /// Build and serve an arb site.
