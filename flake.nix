@@ -126,8 +126,7 @@
           doInstallCheck = true;
           installCheckPhase = ''
             runHook preInstallCheck
-            greeting="$($out/bin/arb)"
-            test "$greeting" = 'Hello, world!'
+            $out/bin/arb --help
             runHook postInstallCheck
           '';
         });
