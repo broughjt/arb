@@ -3,6 +3,7 @@ mod build;
 mod clean;
 mod compile;
 mod manifest;
+mod nodes;
 mod publish;
 mod report;
 mod search;
@@ -10,13 +11,14 @@ mod watch;
 mod world;
 
 use std::error::Error;
-use std::io;
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
 use crate::build::build;
 use crate::clean::clean;
+use crate::nodes::compute_index;
 use crate::watch::watch;
 
 fn main() -> ExitCode {
@@ -24,6 +26,7 @@ fn main() -> ExitCode {
         Command::Build => handle_build(),
         Command::Watch => watch().map(|never| match never {}),
         Command::Clean => clean().map(|()| ExitCode::SUCCESS),
+        Command::Nodes => handle_nodes().map(|()| ExitCode::SUCCESS),
     };
     match result {
         Ok(exit_code) => exit_code,
@@ -44,6 +47,13 @@ fn handle_build() -> Result<ExitCode, Box<dyn Error>> {
     })
 }
 
+fn handle_nodes() -> Result<(), Box<dyn Error>> {
+    let index = serde_json::to_string(&compute_index()?)?;
+    // Unlike `println!`, this does not panic when the reader closes the pipe.
+    writeln!(io::stdout(), "{index}")?;
+    Ok(())
+}
+
 /// Build and serve an arb site.
 #[derive(Parser)]
 #[command(version)]
@@ -60,4 +70,6 @@ enum Command {
     Watch,
     /// Delete the generated files in build/.
     Clean,
+    /// Print the nodes, links, and transclusions in the sources as JSON.
+    Nodes,
 }
