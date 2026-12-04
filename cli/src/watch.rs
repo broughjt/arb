@@ -3,7 +3,7 @@ use std::convert::Infallible;
 use std::env;
 use std::error::Error;
 use std::fs::{self, File, TryLockError};
-use std::io;
+use std::io::{self, IsTerminal, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -21,7 +21,7 @@ use crate::world::SiteWorld;
 
 pub struct WatchReport {
     pub address: SocketAddr,
-    /// `None` if agda-annotate did not run before this compile.
+    /// The run that finished before this compile, or the last one if it failed.
     pub agda: Option<AgdaReport>,
     pub typst: TypstReport,
     /// `None` if Typst failed or the site did not change.
@@ -52,6 +52,7 @@ pub fn watch() -> Result<Infallible, Box<dyn Error>> {
     let server = HttpServer::new("site.typ", None, true).map_err(String::from)?;
     let mut watcher = Watcher::new(None).map_err(String::from)?;
     let mut site = None;
+    let mut agda = None;
     let mut agda_annotator = AgdaAnnotator::new(root, &workspace)?;
     // Watched before the first run starts, which can finish before the first
     // compile does.
@@ -70,7 +71,9 @@ pub fn watch() -> Result<Infallible, Box<dyn Error>> {
         let sources = manifest.source_paths(root)?;
         fs::write(workspace.join("sources.txt"), sources.join("\n"))?;
 
-        let agda = agda_annotator.update(&sources)?;
+        if let Some(report) = agda_annotator.update(&sources)? {
+            agda = Some(report);
+        }
 
         let (typst, files) = compile(&world)?;
 
@@ -96,7 +99,15 @@ pub fn watch() -> Result<Infallible, Box<dyn Error>> {
             typst,
             search,
         };
-        report.render(&mut io::stdout())?;
+        let mut stdout = io::stdout();
+        if stdout.is_terminal() {
+            // Clear the screen and move the cursor to the top left corner.
+            write!(stdout, "\x1B[2J\x1B[1;1H")?;
+        }
+        report.render(&mut stdout)?;
+        // The screen is cleared, so repeat a failure until the next run
+        // finishes.
+        agda = report.agda.filter(|agda| agda.result.is_err());
 
         watcher.wait().map_err(String::from)?;
     }
