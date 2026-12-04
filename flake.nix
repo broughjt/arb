@@ -123,6 +123,12 @@
         arb = craneLib.buildPackage (arbArguments // {
           cargoArtifacts = craneLib.buildDepsOnly arbArguments;
 
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          postInstall = ''
+            wrapProgram $out/bin/arb \
+              --prefix PATH : ${pkgs.lib.makeBinPath [ agda-annotate ]}
+          '';
+
           doInstallCheck = true;
           installCheckPhase = ''
             runHook preInstallCheck
@@ -163,6 +169,7 @@
         devShells.default = craneLib.devShell {
           packages = with pkgs; [
             self.packages.${system}.agda
+            self.packages.${system}.agda-annotate
             rust-analyzer
             typst
           ];

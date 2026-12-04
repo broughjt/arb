@@ -1,23 +1,24 @@
+mod agda;
+mod build;
 mod manifest;
+mod report;
 
-use std::env;
 use std::error::Error;
-use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::io;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use crate::manifest::{Manifest, find_project_root};
+use crate::build::build;
 
 fn main() -> ExitCode {
     let result = match Arguments::parse().command {
-        Command::Build => build(),
+        Command::Build => handle_build(),
         Command::Watch => unimplemented!("arb watch"),
         Command::Clean => unimplemented!("arb clean"),
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(exit_code) => exit_code,
         Err(error) => {
             eprintln!("arb: {error}");
             ExitCode::FAILURE
@@ -25,41 +26,14 @@ fn main() -> ExitCode {
     }
 }
 
-fn build() -> Result<(), Box<dyn Error>> {
-    let directory = env::current_dir()?;
-    let root = find_project_root(&directory)?;
-    let output = root.join("build");
-    fs::create_dir_all(&output)?;
-    // Wait for any other build to finish by grabbing a lock on the `build.lock`
-    // file. It is important that the lock file is not deleted on `arb clean` or
-    // otherwise. Locks are tied to the file itself (its inode), not to its
-    // path, and so if the file is deleted, a different process can come along,
-    // see that nothing is there, and take a lock on a new file it creates.
-    let lock = File::create(output.join("build.lock"))?;
-    lock.lock()?;
-
-    // Read the sources only once we hold the lock, since they may change while
-    // we wait for it.
-    let sources = Manifest::read(root)?.source_paths(root)?;
-
-    let workspace = output.join("build");
-    if workspace.exists() {
-        fs::remove_dir_all(&workspace)?;
-    }
-    fs::create_dir(&workspace)?;
-    write_sources(&sources, &workspace.join("sources.txt"))?;
-
-    unimplemented!("arb build, after writing the sources")
-}
-
-fn write_sources(sources: &[PathBuf], path: &Path) -> Result<(), Box<dyn Error>> {
-    let mut buffer = String::new();
-    for source in sources {
-        let string = source.to_str().ok_or("a source path is not UTF-8")?;
-        buffer.push_str(string);
-        buffer.push('\n');
-    }
-    Ok(fs::write(path, buffer)?)
+fn handle_build() -> Result<ExitCode, Box<dyn Error>> {
+    let report = build()?;
+    report.render(&mut io::stdout())?;
+    Ok(if report.succeeded() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 /// Build and serve an arb site.

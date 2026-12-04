@@ -1,6 +1,6 @@
 use std::error::Error;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use glob::{MatchOptions, Pattern};
 use serde::Deserialize;
@@ -32,7 +32,7 @@ impl Manifest {
     /// want relative paths because Typst considers everything relative to a
     /// project root, so /home/user/.../file.typ would resolve against the
     /// project root, not the root of the filesystem.
-    pub fn source_paths(&self, root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    pub fn source_paths(&self, root: &Path) -> Result<Vec<String>, Box<dyn Error>> {
         let options = MatchOptions {
             require_literal_separator: true,
             require_literal_leading_dot: true,
@@ -43,7 +43,9 @@ impl Manifest {
         for source in &self.sources {
             let matches = glob::glob_with(&format!("{escaped_root}/{source}"), options)?;
             for path in matches {
-                paths.push(path?.strip_prefix(root)?.to_path_buf());
+                let path = path?;
+                let relative = path.strip_prefix(root)?.to_str();
+                paths.push(relative.ok_or("a source path is not UTF-8")?.to_string());
             }
         }
         paths.sort();
