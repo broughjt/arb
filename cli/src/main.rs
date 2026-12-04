@@ -1,5 +1,6 @@
 mod agda;
 mod build;
+mod clean;
 mod compile;
 mod manifest;
 mod publish;
@@ -14,12 +15,13 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 use crate::build::build;
+use crate::clean::clean;
 
 fn main() -> ExitCode {
     let result = match Arguments::parse().command {
         Command::Build => handle_build(),
         Command::Watch => unimplemented!("arb watch"),
-        Command::Clean => unimplemented!("arb clean"),
+        Command::Clean => clean().map(|()| ExitCode::SUCCESS),
     };
     match result {
         Ok(exit_code) => exit_code,
