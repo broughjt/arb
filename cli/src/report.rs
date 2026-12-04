@@ -23,6 +23,9 @@ impl BuildReport {
 impl WatchReport {
     pub fn render(&self, writer: &mut impl Write) -> io::Result<()> {
         writeln!(writer, "serving http://{}", self.address)?;
+        if let Some(agda) = &self.agda {
+            agda.render(writer)?;
+        }
         self.typst.render(writer)?;
         if let Some(search) = &self.search {
             search.render(writer)?;
