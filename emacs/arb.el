@@ -5,7 +5,7 @@
 (require 'subr-x)
 (require 'treesit)
 
-(defconst arb--project-marker "arb.json"
+(defconst arb--project-marker "arb.toml"
   "The manifest, at the root of an arb project.")
 
 ;;; Base-36 ids (shared namespace across notes and subnodes)
@@ -35,23 +35,42 @@ inside an arb project."
                   arb--project-marker))
     (file-name-as-directory (expand-file-name root))))
 
+(defun arb--toml-string-value (node)
+  "Return the value of TOML string NODE, a one-line string without escapes."
+  ;; The only children of such a string are its two delimiters.
+  (let ((delimiter (and (string= (treesit-node-type node) "string")
+                        (= (treesit-node-child-count node) 2)
+                        (treesit-node-type (treesit-node-child node 0)))))
+    (unless (member delimiter '("\"" "'"))
+      (user-error "%s: sources must be an array of one-line strings without escapes"
+                  arb--project-marker))
+    (substring (treesit-node-text node t) 1 -1)))
+
 (defun arb--source-globs (&optional root)
   "Return the source glob strings from ROOT's manifest."
-  (let* ((file (expand-file-name arb--project-marker
-                                 (or root (arb--project-root))))
-         (manifest (with-temp-buffer
-                     (insert-file-contents file)
-                     (condition-case err
-                         (json-parse-buffer)
-                       (json-error
-                        (user-error "%s: %s" arb--project-marker
-                                    (error-message-string err))))))
-         (sources (and (hash-table-p manifest)
-                       (gethash "sources" manifest))))
-    (unless (and (vectorp sources) (seq-every-p #'stringp sources))
-      (user-error "%s: sources must be an array of strings"
-                  arb--project-marker))
-    (append sources nil)))
+  (let ((file (expand-file-name arb--project-marker
+                                (or root (arb--project-root)))))
+    (with-temp-buffer
+      (insert-file-contents file)
+      (treesit-parser-create 'toml)
+      (let* ((document (treesit-buffer-root-node 'toml))
+             (pair (seq-find
+                    (lambda (node)
+                      (and (string= (treesit-node-type node) "pair")
+                           (string= (treesit-node-text
+                                     (treesit-node-child node 0 t) t)
+                                    "sources")))
+                    (treesit-node-children document t)))
+             (sources (and pair (treesit-node-child pair 1 t))))
+        (when (treesit-node-check document 'has-error)
+          (user-error "%s: syntax error" arb--project-marker))
+        (unless (and sources (string= (treesit-node-type sources) "array"))
+          (user-error "%s: sources must be an array of strings"
+                      arb--project-marker))
+        (mapcar #'arb--toml-string-value
+                (seq-remove
+                 (lambda (node) (string= (treesit-node-type node) "comment"))
+                 (treesit-node-children sources t)))))))
 
 
 ;;; Scanning
@@ -323,9 +342,9 @@ characters are matched literally."
 (defun arb--expand-glob (glob)
   "Expand absolute GLOB to a list of matching files.
 Unlike `file-expand-wildcards', this supports `**' as a recursive
-wildcard matching any number of intervening directories, matching the
-`file/glob' semantics the manifest's globs are written against. The
-wrapper reads these same globs, so the two must agree on `**'."
+wildcard matching any number of intervening directories. The `arb'
+program expands these same globs with Rust's `glob' crate, so the two
+must agree on `**'."
   (if (not (string-match-p "\\*\\*" glob))
       (file-expand-wildcards glob t)
     ;; Walk the tree from the static prefix (everything before the first
