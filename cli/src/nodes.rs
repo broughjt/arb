@@ -8,6 +8,9 @@ use typst::syntax::{Lines, LinkedNode, parse};
 
 use crate::manifest::{Manifest, find_project_root};
 
+/// The highest four-digit base-36 ID, `zzzz`.
+const MAX_ID: u32 = 36u32.pow(4) - 1;
+
 // We leave out link and transclusion metadata, and we leave out citations
 // entirely, even though arb-core represents them as links.
 
@@ -57,6 +60,22 @@ pub fn compute_index() -> Result<Index, Box<dyn Error>> {
 }
 
 impl Index {
+    /// The `count` IDs after the highest one in use. This fails if a source has
+    /// a syntax error, since that can hide the node with the highest ID.
+    pub fn next_ids(&self, count: u32) -> Result<Vec<String>, Box<dyn Error>> {
+        if !self.broken.is_empty() {
+            return Err(format!("syntax errors in {}", self.broken.join(", ")).into());
+        }
+        let ids = self.nodes.iter().filter_map(|node| parse_id(&node.id));
+        let highest = ids.max().unwrap_or(0);
+        if count > MAX_ID - highest {
+            return Err(format!("fewer than {count} IDs are left").into());
+        }
+        Ok((1..=count)
+            .map(|offset| format_id(highest + offset))
+            .collect())
+    }
+
     fn add_source(&mut self, path: &str, text: &str) {
         let syntax = parse(text);
         if syntax.diagnosis().errors {
@@ -178,6 +197,25 @@ impl Visitor<'_> {
     }
 }
 
+/// Parse a four-digit base-36 ID. Other string IDs are valid, but should be
+/// manually written by the user. We do not allocate those kinds of IDs in arb.
+fn parse_id(id: &str) -> Option<u32> {
+    // `from_str_radix` also accepts uppercase digits and a leading plus sign.
+    let is_lowercase_digit = |byte: u8| byte.is_ascii_digit() || byte.is_ascii_lowercase();
+    if id.len() == 4 && id.bytes().all(is_lowercase_digit) {
+        u32::from_str_radix(id, 36).ok()
+    } else {
+        None
+    }
+}
+
+fn format_id(number: u32) -> String {
+    [36u32.pow(3), 36u32.pow(2), 36u32.pow(1), 36u32.pow(0)]
+        .iter()
+        .filter_map(|place| char::from_digit((number / place) % 36, 36))
+        .collect()
+}
+
 fn positional_arguments(call: FuncCall) -> impl Iterator<Item = Expr> {
     call.args().items().filter_map(|argument| match argument {
         Arg::Pos(value) => Some(value),
@@ -274,6 +312,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn next_ids_follow_the_highest_id() {
+        assert_eq!(next_ids(&[], 1).unwrap(), ["0001"]);
+        assert_eq!(
+            next_ids(&["000y", "0003"], 3).unwrap(),
+            ["000z", "0010", "0011"]
+        );
+    }
+
+    #[test]
+    fn next_ids_ignore_ids_of_another_form() {
+        let ids = ["0001", "zzz", "zzzzz", "ZZZZ", "+zzz", "a-name"];
+        assert_eq!(next_ids(&ids, 1).unwrap(), ["0002"]);
+    }
+
+    #[test]
+    fn next_ids_stop_at_the_last_id() {
+        assert_eq!(next_ids(&["zzzx"], 2).unwrap(), ["zzzy", "zzzz"]);
+        assert!(next_ids(&["zzzx"], 3).is_err());
+        assert!(next_ids(&["zzzz"], 1).is_err());
+        assert!(next_ids(&["0001"], u32::MAX).is_err());
+    }
+
+    #[test]
+    fn next_ids_refuse_broken_sources() {
+        let mut index = Index::default();
+        index.add_source("good.typ", "#subnode(\"0001\", [Title])[]");
+        index.add_source("bad.typ", "#subnode(\"0002\", [Title])[");
+        let error = index.next_ids(1).unwrap_err().to_string();
+        assert_eq!(error, "syntax errors in bad.typ");
+    }
+
     fn index(text: &str) -> Index {
         let mut index = Index::default();
         index.add_source("test.typ", text);
@@ -286,5 +356,15 @@ mod tests {
             .iter()
             .map(|edge| (edge.source.as_deref(), edge.target.as_str()))
             .collect()
+    }
+
+    fn next_ids(ids: &[&str], count: u32) -> Result<Vec<String>, String> {
+        let nodes: String = ids
+            .iter()
+            .map(|id| format!("#subnode(\"{id}\", [Title])[]\n"))
+            .collect();
+        index(&nodes)
+            .next_ids(count)
+            .map_err(|error| error.to_string())
     }
 }

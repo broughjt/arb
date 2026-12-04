@@ -27,6 +27,7 @@ fn main() -> ExitCode {
         Command::Watch => watch().map(|never| match never {}),
         Command::Clean => clean().map(|()| ExitCode::SUCCESS),
         Command::Nodes => handle_nodes().map(|()| ExitCode::SUCCESS),
+        Command::NextId { count, json } => handle_next_id(count, json).map(|()| ExitCode::SUCCESS),
     };
     match result {
         Ok(exit_code) => exit_code,
@@ -54,6 +55,17 @@ fn handle_nodes() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn handle_next_id(count: u32, json: bool) -> Result<(), Box<dyn Error>> {
+    let ids = compute_index()?.next_ids(count)?;
+    let output = if json {
+        serde_json::to_string(&ids)?
+    } else {
+        ids.join("\n")
+    };
+    writeln!(io::stdout(), "{output}")?;
+    Ok(())
+}
+
 /// Build and serve an arb site.
 #[derive(Parser)]
 #[command(version)]
@@ -72,4 +84,13 @@ enum Command {
     Clean,
     /// Print the nodes, links, and transclusions in the sources as JSON.
     Nodes,
+    /// Print the next free node IDs, one per line.
+    NextId {
+        /// How many consecutive IDs to print.
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        count: u32,
+        /// Print a JSON array of strings instead.
+        #[arg(long)]
+        json: bool,
+    },
 }
