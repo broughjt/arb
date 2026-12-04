@@ -3,6 +3,7 @@ mod build;
 mod clean;
 mod compile;
 mod manifest;
+mod new;
 mod nodes;
 mod publish;
 mod report;
@@ -18,6 +19,7 @@ use clap::{Parser, Subcommand};
 
 use crate::build::build;
 use crate::clean::clean;
+use crate::new::{NewNode, new_module, new_note};
 use crate::nodes::compute_index;
 use crate::watch::watch;
 
@@ -28,6 +30,7 @@ fn main() -> ExitCode {
         Command::Clean => clean().map(|()| ExitCode::SUCCESS),
         Command::Nodes => handle_nodes().map(|()| ExitCode::SUCCESS),
         Command::NextId { count, json } => handle_next_id(count, json).map(|()| ExitCode::SUCCESS),
+        Command::New { command } => handle_new(command).map(|()| ExitCode::SUCCESS),
     };
     match result {
         Ok(exit_code) => exit_code,
@@ -66,6 +69,30 @@ fn handle_next_id(count: u32, json: bool) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn handle_new(command: NewCommand) -> Result<(), Box<dyn Error>> {
+    let (node, json) = match command {
+        NewCommand::Note {
+            title,
+            taxon,
+            tags,
+            json,
+        } => (new_note(&title, taxon.as_deref(), &tags)?, json),
+        NewCommand::Module {
+            module,
+            import,
+            json,
+        } => (new_module(&module, import)?, json),
+    };
+    let output = if json {
+        serde_json::to_string(&node)?
+    } else {
+        let NewNode { id, path } = node;
+        format!("{id} {path}")
+    };
+    writeln!(io::stdout(), "{output}")?;
+    Ok(())
+}
+
 /// Build and serve an arb site.
 #[derive(Parser)]
 #[command(version)]
@@ -89,7 +116,40 @@ enum Command {
         /// How many consecutive IDs to print.
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
         count: u32,
-        /// Print a JSON array of strings instead.
+        /// Print a JSON array of strings.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a node in a new file and then print its ID and path.
+    New {
+        #[command(subcommand)]
+        command: NewCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum NewCommand {
+    /// Create a note in notes/.
+    Note {
+        /// The title, as Typst markup.
+        title: String,
+        #[arg(long)]
+        taxon: Option<String>,
+        /// A tag. Repeat the option to give several.
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a Barb module node.
+    Module {
+        /// The name of the Agda module (e.g. Data.Sigma.Core).
+        module: String,
+        /// Import the new module in Barb.lagda.typ.
+        #[arg(long)]
+        import: bool,
+        /// Print JSON.
         #[arg(long)]
         json: bool,
     },

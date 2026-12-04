@@ -60,20 +60,34 @@ pub fn compute_index() -> Result<Index, Box<dyn Error>> {
 }
 
 impl Index {
-    /// The `count` IDs after the highest one in use. This fails if a source has
-    /// a syntax error, since that can hide the node with the highest ID.
-    pub fn next_ids(&self, count: u32) -> Result<Vec<String>, Box<dyn Error>> {
-        if !self.broken.is_empty() {
-            return Err(format!("syntax errors in {}", self.broken.join(", ")).into());
+    /// The ID after the highest one in use.
+    pub fn next_id(&self) -> Result<String, Box<dyn Error>> {
+        let highest = self.highest_id()?;
+        if highest == MAX_ID {
+            return Err("no IDs are left".into());
         }
-        let ids = self.nodes.iter().filter_map(|node| parse_id(&node.id));
-        let highest = ids.max().unwrap_or(0);
+        Ok(format_id(highest + 1))
+    }
+
+    /// The `count` IDs after the highest one in use.
+    pub fn next_ids(&self, count: u32) -> Result<Vec<String>, Box<dyn Error>> {
+        let highest = self.highest_id()?;
         if count > MAX_ID - highest {
             return Err(format!("fewer than {count} IDs are left").into());
         }
         Ok((1..=count)
             .map(|offset| format_id(highest + offset))
             .collect())
+    }
+
+    /// The highest ID in use, or zero if there is none. This fails if a source
+    /// has a syntax error, since that can hide the node with the highest ID.
+    fn highest_id(&self) -> Result<u32, Box<dyn Error>> {
+        if !self.broken.is_empty() {
+            return Err(format!("syntax errors in {}", self.broken.join(", ")).into());
+        }
+        let ids = self.nodes.iter().filter_map(|node| parse_id(&node.id));
+        Ok(ids.max().unwrap_or(0))
     }
 
     fn add_source(&mut self, path: &str, text: &str) {
@@ -332,6 +346,7 @@ mod tests {
         assert_eq!(next_ids(&["zzzx"], 2).unwrap(), ["zzzy", "zzzz"]);
         assert!(next_ids(&["zzzx"], 3).is_err());
         assert!(next_ids(&["zzzz"], 1).is_err());
+        assert!(index("#subnode(\"zzzz\", [Title])[]").next_id().is_err());
         assert!(next_ids(&["0001"], u32::MAX).is_err());
     }
 
