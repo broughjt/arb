@@ -165,6 +165,11 @@
 
         packages = {
           inherit agda-annotate arb;
+          # For running typst and tinymist in a project that uses arb.
+          typst-packages = pkgs.symlinkJoin {
+            name = "typst-packages";
+            paths = [ localPackages typstUniversePackages ];
+          };
           agda = haskellPackages.Agda.bin;
         };
 
