@@ -2,7 +2,9 @@ mod agda;
 mod build;
 mod compile;
 mod manifest;
+mod publish;
 mod report;
+mod search;
 mod world;
 
 use std::error::Error;

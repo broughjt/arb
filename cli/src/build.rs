@@ -5,17 +5,21 @@ use std::fs::{self, File};
 use crate::agda::{AgdaReport, annotate};
 use crate::compile::{TypstReport, compile};
 use crate::manifest::{Manifest, find_project_root};
+use crate::publish::publish;
+use crate::search::{SearchReport, index};
 use crate::world::SiteWorld;
 
 pub struct BuildReport {
     pub agda: AgdaReport,
     /// `None` if agda-annotate failed.
     pub typst: Option<TypstReport>,
+    /// `None` if Typst did not run or failed.
+    pub search: Option<SearchReport>,
 }
 
 impl BuildReport {
     pub fn succeeded(&self) -> bool {
-        matches!(&self.typst, Some(typst) if typst.result.is_ok())
+        self.search.is_some()
     }
 }
 
@@ -47,10 +51,23 @@ pub fn build() -> Result<BuildReport, Box<dyn Error>> {
     // reported immediately.
     let world = SiteWorld::new(root, "/build/build")?;
     let agda = annotate(root, &workspace, &sources)?;
-    let typst = if agda.result.is_ok() {
-        Some(compile(&world)?)
+    let (typst, files) = if agda.result.is_ok() {
+        let (typst, files) = compile(&world)?;
+        (Some(typst), files)
     } else {
-        None
+        (None, None)
     };
-    Ok(BuildReport { agda, typst })
+    let search = match &files {
+        Some(files) => {
+            let (search, index) = index(files)?;
+            publish(&workspace, &output.join("site"), files, &index)?;
+            Some(search)
+        }
+        None => None,
+    };
+    Ok(BuildReport {
+        agda,
+        typst,
+        search,
+    })
 }

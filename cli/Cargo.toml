@@ -6,7 +6,12 @@ edition = "2024"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 glob = "0.3"
+# Without its default features pagefind has no web server, and then it needs the
+# `io-util` feature of tokio, but the default features don't have it. This is a
+# bug in the build config for pagefind.
+pagefind = { version = "=1.6.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["io-util", "rt"] }
 toml = "0.8"
 typst = "=0.15.1"
 typst-bundle = "=0.15.1"

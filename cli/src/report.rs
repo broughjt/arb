@@ -4,14 +4,25 @@ use std::time::Duration;
 use crate::agda::AgdaReport;
 use crate::build::BuildReport;
 use crate::compile::TypstReport;
+use crate::search::SearchReport;
 
 impl BuildReport {
     pub fn render(&self, writer: &mut impl Write) -> io::Result<()> {
         self.agda.render(writer)?;
-        match &self.typst {
-            Some(typst) => typst.render(writer),
-            None => Ok(()),
+        if let Some(typst) = &self.typst {
+            typst.render(writer)?;
         }
+        if let Some(search) = &self.search {
+            search.render(writer)?;
+        }
+        Ok(())
+    }
+}
+
+impl SearchReport {
+    fn render(&self, writer: &mut impl Write) -> io::Result<()> {
+        let summary = format!("{} pages", self.pages);
+        render_step(writer, "pagefind", self.duration, &summary)
     }
 }
 

@@ -2,7 +2,7 @@ use std::error::Error;
 use std::time::{Duration, Instant};
 
 use typst::diag::Warned;
-use typst_bundle::{Bundle, BundleOptions};
+use typst_bundle::{Bundle, BundleOptions, VirtualFs};
 use typst_kit::diagnostics::termcolor::NoColor;
 use typst_kit::diagnostics::{self, DiagnosticFormat};
 
@@ -20,7 +20,7 @@ pub struct TypstReport {
     pub result: Result<usize, ()>,
 }
 
-pub fn compile(world: &SiteWorld) -> Result<TypstReport, Box<dyn Error>> {
+pub fn compile(world: &SiteWorld) -> Result<(TypstReport, Option<VirtualFs>), Box<dyn Error>> {
     let start = Instant::now();
     let Warned { output, warnings } = typst::compile::<Bundle>(world);
     let result = output.and_then(|bundle| typst_bundle::export(&bundle, &BundleOptions::default()));
@@ -40,9 +40,11 @@ pub fn compile(world: &SiteWorld) -> Result<TypstReport, Box<dyn Error>> {
         errors.chain(warnings),
         DiagnosticFormat::Human,
     )?;
-    Ok(TypstReport {
+    let files = result.ok();
+    let report = TypstReport {
         duration,
         diagnostics: String::from_utf8(writer.into_inner())?,
-        result: result.map(|files| files.len()).map_err(|_| ()),
-    })
+        result: files.as_ref().map(|files| files.len()).ok_or(()),
+    };
+    Ok((report, files))
 }
