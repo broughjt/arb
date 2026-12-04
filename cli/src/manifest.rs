@@ -1,11 +1,11 @@
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use glob::{MatchOptions, Pattern};
 use serde::Deserialize;
 
-const MANIFEST_NAME: &str = "arb.toml";
+pub const MANIFEST_NAME: &str = "arb.toml";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,5 +51,34 @@ impl Manifest {
         paths.sort();
         paths.dedup();
         Ok(paths)
+    }
+
+    /// Collect the directories that a new source could appear in according to
+    /// the glob patterns.
+    pub fn source_directories(&self, root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+        let mut directories = Vec::new();
+        for source in &self.sources {
+            let components: Vec<&str> = source.split('/').collect();
+            let literal = components
+                .iter()
+                .take_while(|component| !component.contains(['*', '?', '[']))
+                .count();
+            let literal = literal.min(components.len() - 1);
+            let nested = components.len() - literal > 1;
+            let mut pending = vec![root.join(components[..literal].join("/"))];
+            while let Some(directory) = pending.pop() {
+                if nested && directory.is_dir() {
+                    for entry in fs::read_dir(&directory)? {
+                        let entry = entry?;
+                        let hidden = entry.file_name().as_encoded_bytes().starts_with(b".");
+                        if entry.file_type()?.is_dir() && !hidden {
+                            pending.push(entry.path());
+                        }
+                    }
+                }
+                directories.push(directory);
+            }
+        }
+        Ok(directories)
     }
 }

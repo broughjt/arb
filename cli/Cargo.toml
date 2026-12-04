@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+comemo = "0.5"
 glob = "0.3"
 # Without its default features pagefind has no web server, and then it needs the
 # `io-util` feature of tokio, but the default features don't have it. This is a
@@ -15,7 +16,7 @@ tokio = { version = "1", features = ["io-util", "rt"] }
 toml = "0.8"
 typst = "=0.15.1"
 typst-bundle = "=0.15.1"
-typst-kit = { version = "=0.15.1", features = ["datetime", "embedded-fonts", "emit-diagnostics"] }
+typst-kit = { version = "=0.15.1", features = ["datetime", "embedded-fonts", "emit-diagnostics", "http-server", "watcher"] }
 
 # Unoptimized Typst is too slow to run on a real site.
 [profile.dev.package."*"]

@@ -5,6 +5,7 @@ use crate::agda::AgdaReport;
 use crate::build::BuildReport;
 use crate::compile::TypstReport;
 use crate::search::SearchReport;
+use crate::watch::WatchReport;
 
 impl BuildReport {
     pub fn render(&self, writer: &mut impl Write) -> io::Result<()> {
@@ -12,6 +13,17 @@ impl BuildReport {
         if let Some(typst) = &self.typst {
             typst.render(writer)?;
         }
+        if let Some(search) = &self.search {
+            search.render(writer)?;
+        }
+        Ok(())
+    }
+}
+
+impl WatchReport {
+    pub fn render(&self, writer: &mut impl Write) -> io::Result<()> {
+        writeln!(writer, "serving http://{}", self.address)?;
+        self.typst.render(writer)?;
         if let Some(search) = &self.search {
             search.render(writer)?;
         }

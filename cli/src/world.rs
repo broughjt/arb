@@ -1,6 +1,6 @@
 use std::env;
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use typst::diag::{FileError, FileResult, PackageError};
 use typst::foundations::{Bytes, Datetime, Duration, IntoValue};
@@ -49,6 +49,17 @@ impl SiteWorld {
             main,
             now: Time::system(),
         })
+    }
+
+    pub fn reset(&mut self) {
+        self.files.reset();
+        self.now.reset();
+    }
+
+    pub fn dependencies(&mut self) -> Vec<PathBuf> {
+        let (files, ids) = self.files.dependencies();
+        ids.filter_map(|id| files.root(id)?.resolve(id.vpath()).ok())
+            .collect()
     }
 }
 
@@ -100,16 +111,27 @@ struct SiteFiles {
     packages: [FsPackages; 2],
 }
 
-impl FileLoader for SiteFiles {
-    fn load(&self, id: FileId) -> FileResult<Bytes> {
+impl SiteFiles {
+    /// The directory that holds the file, or `None` for a package we do not
+    /// have.
+    fn root(&self, id: FileId) -> Option<FsRoot> {
         match id.root() {
-            VirtualRoot::Project => self.project.load(id.vpath()),
+            VirtualRoot::Project => Some(self.project.clone()),
             VirtualRoot::Package(spec) => self
                 .packages
                 .iter()
-                .find_map(|packages| packages.obtain(spec))
-                .ok_or_else(|| FileError::Package(PackageError::NotFound(spec.clone())))?
-                .load(id.vpath()),
+                .find_map(|packages| packages.obtain(spec)),
         }
+    }
+}
+
+impl FileLoader for SiteFiles {
+    fn load(&self, id: FileId) -> FileResult<Bytes> {
+        let VirtualRoot::Package(spec) = id.root() else {
+            return self.project.load(id.vpath());
+        };
+        self.root(id)
+            .ok_or_else(|| FileError::Package(PackageError::NotFound(spec.clone())))?
+            .load(id.vpath())
     }
 }

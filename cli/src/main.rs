@@ -6,6 +6,7 @@ mod manifest;
 mod publish;
 mod report;
 mod search;
+mod watch;
 mod world;
 
 use std::error::Error;
@@ -16,11 +17,12 @@ use clap::{Parser, Subcommand};
 
 use crate::build::build;
 use crate::clean::clean;
+use crate::watch::watch;
 
 fn main() -> ExitCode {
     let result = match Arguments::parse().command {
         Command::Build => handle_build(),
-        Command::Watch => unimplemented!("arb watch"),
+        Command::Watch => watch().map(|never| match never {}),
         Command::Clean => clean().map(|()| ExitCode::SUCCESS),
     };
     match result {
