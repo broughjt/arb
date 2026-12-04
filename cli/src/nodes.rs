@@ -205,3 +205,86 @@ fn title(value: Expr) -> String {
     let words: Vec<&str> = inner.unwrap_or(&text).split_whitespace().collect();
     words.join(" ")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edges_belong_to_the_innermost_node() {
+        let index = index(
+            r#"
+            #link-node("000a")
+            #show: node.with("0001", [Outer])
+            #link-node("000b")
+            #subnode("0002", [Middle])[
+              #link-node("000c")
+              #subnode("0003", [Inner])[#link-node("000d")]
+              #link-node("000e")
+            ]
+            #link-node("000f")
+            "#,
+        );
+        assert_eq!(
+            sources_and_targets(&index.links),
+            [
+                (None, "000a"),
+                (Some("0001"), "000b"),
+                (Some("0002"), "000c"),
+                (Some("0003"), "000d"),
+                (Some("0002"), "000e"),
+                (Some("0001"), "000f"),
+            ]
+        );
+        assert_eq!(
+            sources_and_targets(&index.transclusions),
+            [(Some("0001"), "0002"), (Some("0002"), "0003")]
+        );
+    }
+
+    #[test]
+    fn link_nodes_is_one_link_per_argument() {
+        let index = index(
+            r#"
+            #show: node.with("0001", [Note])
+            #link-nodes("000a", "000b")
+            "#,
+        );
+        assert_eq!(
+            sources_and_targets(&index.links),
+            [(Some("0001"), "000a"), (Some("0001"), "000b")]
+        );
+    }
+
+    #[test]
+    fn subnode_without_transclusion_is_still_a_node() {
+        let index = index(
+            r#"
+            #show: node.with("0001", [Note])
+            #subnode("0002", [Hidden], should-transclude: false)[#link-node("000a")]
+            #subnode("0003", [Shown], should-transclude: true)[]
+            "#,
+        );
+        let ids: Vec<&str> = index.nodes.iter().map(|node| node.id.as_str()).collect();
+        assert_eq!(ids, ["0001", "0002", "0003"]);
+        assert_eq!(sources_and_targets(&index.links), [(Some("0002"), "000a")]);
+        assert_eq!(
+            sources_and_targets(&index.transclusions),
+            [(Some("0001"), "0003")]
+        );
+    }
+
+    fn index(text: &str) -> Index {
+        let mut index = Index::default();
+        index.add_source("test.typ", text);
+        assert!(index.broken.is_empty());
+        index
+    }
+
+    fn sources_and_targets(edges: &[Edge]) -> Vec<(Option<&str>, &str)> {
+        edges
+            .iter()
+            .map(|edge| (edge.source.as_deref(), edge.target.as_str()))
+            .collect()
+    }
+}
