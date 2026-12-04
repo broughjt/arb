@@ -358,17 +358,21 @@ must agree on `**'."
 
 (defun arb--source-files (&optional root)
   "Return the list of note source files to scan for ROOT.
-Source globs are read from the manifest.
+Source globs are read from the manifest.  Hidden files and files in hidden
+directories are left out, as the `arb' program leaves them out.
 
 TODO: Ask `arb sources' instead of globbing here, once arb starts fast
 enough to run on every command."
   (let ((root (arb--project-root root)))
     (delete-dups
      (sort
-      (apply #'append
-             (mapcar (lambda (glob)
-                       (arb--expand-glob (expand-file-name glob root)))
-                     (arb--source-globs root)))
+      (seq-remove
+       (lambda (file)
+         (string-match-p "\\(?:\\`\\|/\\)\\." (file-relative-name file root)))
+       (apply #'append
+              (mapcar (lambda (glob)
+                        (arb--expand-glob (expand-file-name glob root)))
+                      (arb--source-globs root))))
       #'string<))))
 
 (defun arb-nodes (&optional root)
