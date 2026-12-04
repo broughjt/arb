@@ -1,7 +1,9 @@
 mod agda;
 mod build;
+mod compile;
 mod manifest;
 mod report;
+mod world;
 
 use std::error::Error;
 use std::io;

@@ -3,10 +3,26 @@ use std::time::Duration;
 
 use crate::agda::AgdaReport;
 use crate::build::BuildReport;
+use crate::compile::TypstReport;
 
 impl BuildReport {
     pub fn render(&self, writer: &mut impl Write) -> io::Result<()> {
-        self.agda.render(writer)
+        self.agda.render(writer)?;
+        match &self.typst {
+            Some(typst) => typst.render(writer),
+            None => Ok(()),
+        }
+    }
+}
+
+impl TypstReport {
+    fn render(&self, writer: &mut impl Write) -> io::Result<()> {
+        let summary = match &self.result {
+            Ok(files) => format!("{files} files"),
+            Err(()) => "failed".into(),
+        };
+        render_step(writer, "typst", self.duration, &summary)?;
+        write!(writer, "{}", self.diagnostics)
     }
 }
 

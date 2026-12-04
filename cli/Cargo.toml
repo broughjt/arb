@@ -10,8 +10,7 @@ serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 typst = "=0.15.1"
 typst-bundle = "=0.15.1"
-typst-kit = "=0.15.1"
-typst-syntax = "=0.15.1"
+typst-kit = { version = "=0.15.1", features = ["datetime", "embedded-fonts", "emit-diagnostics"] }
 
 # Unoptimized Typst is too slow to run on a real site.
 [profile.dev.package."*"]

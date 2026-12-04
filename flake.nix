@@ -126,7 +126,9 @@
           nativeBuildInputs = [ pkgs.makeWrapper ];
           postInstall = ''
             wrapProgram $out/bin/arb \
-              --prefix PATH : ${pkgs.lib.makeBinPath [ agda-annotate ]}
+              --prefix PATH : ${pkgs.lib.makeBinPath [ agda-annotate ]} \
+              --set-default TYPST_PACKAGE_PATH ${localPackages} \
+              --set-default TYPST_PACKAGE_CACHE_PATH ${typstUniversePackages}
           '';
 
           doInstallCheck = true;
