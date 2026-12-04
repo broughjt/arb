@@ -21,10 +21,12 @@ import Data.List.NonEmpty (NonEmpty((:|)))
 import Data.List.Split (splitWhen)
 import Data.Maybe (catMaybes)
 import Data.Set (Set)
+import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding, utf8)
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
 import System.Exit (die)
 import System.FilePath ((</>), (<.>), takeDirectory)
+import System.IO (hSetEncoding, stderr, stdout)
 
 import Agda.Compiler.Backend hiding ((.=))
 import Agda.Compiler.Common (curDefs, setInterface, sortDefs)
@@ -53,16 +55,21 @@ import Agda.TypeChecking.Reduce (normalise)
 import Agda.Utils.FileName (absolute)
 
 main :: IO ()
-main = getArgs >>= \case
-  "-o" : directory : file : files -> do
-    state <- initStateIO
-    (result, _) <- runTCM initEnv state $
-      (Right <$> annotate (file :| files))
-        `catchError` (fmap Left . prettyError)
-    case result of
-      Left message -> die (render message)
-      Right modules -> write directory modules
-  _ -> die "usage: agda-annotate -o DIRECTORY FILE..."
+main = do
+  -- Use UTF-8 regardless of the locale
+  setLocaleEncoding utf8
+  setFileSystemEncoding utf8
+  mapM_ (`hSetEncoding` utf8) [stdout, stderr]
+  getArgs >>= \case
+    "-o" : directory : file : files -> do
+      state <- initStateIO
+      (result, _) <- runTCM initEnv state $
+        (Right <$> annotate (file :| files))
+          `catchError` (fmap Left . prettyError)
+      case result of
+        Left message -> die (render message)
+        Right modules -> write directory modules
+    _ -> die "usage: agda-annotate -o DIRECTORY FILE..."
 
 -- A module Agda visited while checking the files. Only the modules of the
 -- files themselves have a source: the path as it was given, and the tokens of
