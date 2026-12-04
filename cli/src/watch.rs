@@ -13,7 +13,7 @@ use typst_bundle::VirtualFs;
 use typst_kit::server::{HttpBody, HttpServer};
 use typst_kit::watcher::Watcher;
 
-use crate::agda::{AgdaReport, agda_stamps, annotate};
+use crate::agda::{AgdaAnnotator, AgdaReport};
 use crate::compile::{TypstReport, compile};
 use crate::manifest::{MANIFEST_NAME, Manifest, find_project_root};
 use crate::search::{SearchReport, index};
@@ -47,16 +47,19 @@ pub fn watch() -> Result<Infallible, Box<dyn Error>> {
         fs::remove_dir_all(&workspace)?;
     }
     fs::create_dir(&workspace)?;
-    fs::write(workspace.join("agda-annotations.json"), "{}")?;
 
     let mut world = SiteWorld::new(root, "/build/watch")?;
     let server = HttpServer::new("site.typ", None, true).map_err(String::from)?;
     let mut watcher = Watcher::new(None).map_err(String::from)?;
     let mut site = None;
-    let mut annotated = None;
-    let mut agda = None;
+    let mut agda_annotator = AgdaAnnotator::new(root, &workspace)?;
+    // Watched before the first run starts, which can finish before the first
+    // compile does.
+    watcher
+        .update([agda_annotator.signal()])
+        .map_err(String::from)?;
     loop {
-        // Either a watched file changed or agda-annotate rewrote the
+        // Either a watched file changed or agda-annotate rewrote the Agda
         // annotations. In either case, time to recompile.
         world.reset();
         // Following `typst watch`, drop anything the last ten compiles did not
@@ -67,12 +70,15 @@ pub fn watch() -> Result<Infallible, Box<dyn Error>> {
         let sources = manifest.source_paths(root)?;
         fs::write(workspace.join("sources.txt"), sources.join("\n"))?;
 
+        let agda = agda_annotator.update(&sources)?;
+
         let (typst, files) = compile(&world)?;
 
         let mut paths = world.dependencies();
         paths.retain(|path| !path.starts_with(&workspace));
         paths.extend(manifest.source_directories(root)?);
         paths.push(root.join(MANIFEST_NAME));
+        paths.push(agda_annotator.signal());
         watcher.update(paths).map_err(String::from)?;
 
         let search = match files {
@@ -86,29 +92,13 @@ pub fn watch() -> Result<Infallible, Box<dyn Error>> {
         };
         let report = WatchReport {
             address: server.addr(),
-            agda: agda.take(),
+            agda,
             typst,
             search,
         };
         report.render(&mut io::stdout())?;
 
-        let stamps = agda_stamps(root, &sources);
-        if annotated.as_ref() != Some(&stamps) {
-            annotated = Some(stamps);
-            let report = annotate(root, &workspace, &sources)?;
-            if report.result.is_err() {
-                // Annotations older than the current source can make the Typst
-                // template panic, so fall back to none in that case.
-                fs::write(workspace.join("agda-annotations.json"), "{}")?;
-                let types = workspace.join("types");
-                if types.exists() {
-                    fs::remove_dir_all(types)?;
-                }
-            }
-            agda = Some(report);
-        } else {
-            watcher.wait().map_err(String::from)?;
-        }
+        watcher.wait().map_err(String::from)?;
     }
 }
 
