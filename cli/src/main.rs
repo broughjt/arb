@@ -79,9 +79,10 @@ fn handle_new(command: NewCommand) -> Result<(), Box<dyn Error>> {
         } => (new_note(&title, taxon.as_deref(), &tags)?, json),
         NewCommand::Module {
             module,
+            tags,
             import,
             json,
-        } => (new_module(&module, import)?, json),
+        } => (new_module(&module, &tags, import)?, json),
     };
     let output = if json {
         serde_json::to_string(&node)?
@@ -146,6 +147,9 @@ enum NewCommand {
     Module {
         /// The name of the Agda module (e.g. Data.Sigma.Core).
         module: String,
+        /// A tag. Repeat the option to give several.
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
         /// Import the new module in Barb.lagda.typ.
         #[arg(long)]
         import: bool,

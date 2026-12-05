@@ -44,7 +44,7 @@ pub fn new_note(
     Ok(NewNode { id, path })
 }
 
-pub fn new_module(module: &str, import: bool) -> Result<NewNode, Box<dyn Error>> {
+pub fn new_module(module: &str, tags: &[String], import: bool) -> Result<NewNode, Box<dyn Error>> {
     if !is_module_name(module) {
         return Err(format!("not a module name: {module}").into());
     }
@@ -55,7 +55,7 @@ pub fn new_module(module: &str, import: bool) -> Result<NewNode, Box<dyn Error>>
     lock.lock()?;
     let id = compute_index()?.next_id()?;
     let path = format!("{BARB}/{}.lagda.typ", module.replace('.', "/"));
-    let source = module_source(&id, module);
+    let source = module_source(&id, module, tags)?;
     if import {
         let barb = root.join(BARB).join("Barb.lagda.typ");
         let text = add_import(&fs::read_to_string(&barb)?, module)?;
@@ -96,34 +96,37 @@ fn note_source(
         write!(source, ", taxon: {}", taxon.repr())?;
     }
     if !tags.is_empty() {
-        source.push_str(", tags: (");
-        for tag in tags {
-            // Typst needs the trailing comma for one element arrays.
-            write!(source, "{}, ", tag.as_str().repr())?;
-        }
-        source.push(')');
+        write!(source, ", tags: {}", tags_source(tags)?)?;
     }
     source.push_str(")\n\n");
     Ok(source)
 }
 
-fn module_source(id: &str, module: &str) -> String {
-    format!(
+fn module_source(id: &str, module: &str, tags: &[String]) -> Result<String, fmt::Error> {
+    let mut source = format!(
         r#"#import "@local/notes:0.1.0": *
 #import "/hott.typ": *
 
 #show: node.with(
   "{id}",
   [`{module}`],
-  taxon: "module"
-)
+  taxon: "module""#
+    );
+    if !tags.is_empty() {
+        write!(source, ",\n  tags: {}", tags_source(tags)?)?;
+    }
+    write!(source, "\n)\n\n```agda\nmodule {module} where\n\n```\n")?;
+    Ok(source)
+}
 
-```agda
-module {module} where
-
-```
-"#
-    )
+fn tags_source(tags: &[String]) -> Result<String, fmt::Error> {
+    let mut source = String::from("(");
+    for tag in tags {
+        // Typst needs the trailing comma for one element arrays.
+        write!(source, "{}, ", tag.as_str().repr())?;
+    }
+    source.push(')');
+    Ok(source)
 }
 
 fn add_import(text: &str, module: &str) -> Result<String, Box<dyn Error>> {
@@ -193,6 +196,14 @@ mod tests {
         let source =
             note_source("0001", "Title", None, &["c".to_string(), "d".to_string()]).unwrap();
         assert!(source.contains(r#"[Title], tags: ("c", "d", ))"#));
+    }
+
+    #[test]
+    fn module_tags_follow_the_taxon() {
+        let source = module_source("0001", "Data.Unit", &[]).unwrap();
+        assert!(source.contains("  taxon: \"module\"\n)\n"));
+        let source = module_source("0001", "Data.Unit", &["a".to_string()]).unwrap();
+        assert!(source.contains("  taxon: \"module\",\n  tags: (\"a\", )\n)\n"));
     }
 
     #[test]
