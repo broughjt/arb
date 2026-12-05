@@ -18,7 +18,7 @@ const NOTES: &str = "notes";
 const BARB: &str = "subtrees/barb/source";
 
 /// We hold a lock while creating a new node so that there are no concurrency
-/// problem like allocating the same next ID twice. The lock file should not
+/// problems like allocating the same next ID twice. The lock file should not
 /// ever be deleted (see `build`).
 const LOCK: &str = "build/new.lock";
 
