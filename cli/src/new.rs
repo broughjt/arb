@@ -14,13 +14,13 @@ use crate::nodes::compute_index;
 
 // We are hardcoding the notes directory layouth here, but that is probably
 // acceptable.
-const NOTES: &str = "notes";
-const BARB: &str = "subtrees/barb/source";
+pub const NOTES: &str = "notes";
+pub const BARB: &str = "subtrees/barb/source";
 
 /// We hold a lock while creating a new node so that there are no concurrency
 /// problems like allocating the same next ID twice. The lock file should not
 /// ever be deleted (see `build`).
-const LOCK: &str = "build/new.lock";
+pub const LOCK: &str = "build/new.lock";
 
 #[derive(Serialize)]
 pub struct NewNode {
@@ -55,7 +55,7 @@ pub fn new_module(module: &str, tags: &[String], import: bool) -> Result<NewNode
     lock.lock()?;
     let id = compute_index()?.next_id()?;
     let path = format!("{BARB}/{}.lagda.typ", module.replace('.', "/"));
-    let source = module_source(&id, module, tags)?;
+    let source = module_source(&id, module, tags, &[])?;
     if import {
         let barb = root.join(BARB).join("Barb.lagda.typ");
         let text = add_import(&fs::read_to_string(&barb)?, module)?;
@@ -67,7 +67,7 @@ pub fn new_module(module: &str, tags: &[String], import: bool) -> Result<NewNode
     Ok(NewNode { id, path })
 }
 
-fn create_source(root: &Path, path: &str, source: &str) -> Result<(), Box<dyn Error>> {
+pub fn create_source(root: &Path, path: &str, source: &str) -> Result<(), Box<dyn Error>> {
     // Titles can contain syntax errors that would break further next ID
     // allocation, so check for that first.
     if parse(source).diagnosis().errors {
@@ -102,7 +102,13 @@ fn note_source(
     Ok(source)
 }
 
-fn module_source(id: &str, module: &str, tags: &[String]) -> Result<String, fmt::Error> {
+/// The source of a module node whose Agda block has the lines `imports`.
+pub fn module_source(
+    id: &str,
+    module: &str,
+    tags: &[String],
+    imports: &[&str],
+) -> Result<String, fmt::Error> {
     let mut source = format!(
         r#"#import "@local/notes:0.1.0": *
 #import "/hott.typ": *
@@ -115,7 +121,11 @@ fn module_source(id: &str, module: &str, tags: &[String]) -> Result<String, fmt:
     if !tags.is_empty() {
         write!(source, ",\n  tags: {}", tags_source(tags)?)?;
     }
-    write!(source, "\n)\n\n```agda\nmodule {module} where\n\n```\n")?;
+    write!(source, "\n)\n\n```agda\nmodule {module} where\n\n")?;
+    for import in imports {
+        writeln!(source, "{import}")?;
+    }
+    source.push_str("```\n");
     Ok(source)
 }
 
@@ -129,7 +139,7 @@ fn tags_source(tags: &[String]) -> Result<String, fmt::Error> {
     Ok(source)
 }
 
-fn add_import(text: &str, module: &str) -> Result<String, Box<dyn Error>> {
+pub fn add_import(text: &str, module: &str) -> Result<String, Box<dyn Error>> {
     // Super shitty code to read, yes, but what did you expect for code that was
     // going to comb through a previously hand maintained list of imports and
     // insert a new one?
@@ -200,9 +210,9 @@ mod tests {
 
     #[test]
     fn module_tags_follow_the_taxon() {
-        let source = module_source("0001", "Data.Unit", &[]).unwrap();
+        let source = module_source("0001", "Data.Unit", &[], &[]).unwrap();
         assert!(source.contains("  taxon: \"module\"\n)\n"));
-        let source = module_source("0001", "Data.Unit", &["a".to_string()]).unwrap();
+        let source = module_source("0001", "Data.Unit", &["a".to_string()], &[]).unwrap();
         assert!(source.contains("  taxon: \"module\",\n  tags: (\"a\", )\n)\n"));
     }
 

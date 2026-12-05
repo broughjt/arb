@@ -9,6 +9,7 @@ mod nodes;
 mod publish;
 mod report;
 mod search;
+mod version;
 mod watch;
 mod world;
 
@@ -23,6 +24,7 @@ use crate::check::check;
 use crate::clean::clean;
 use crate::new::{NewNode, new_module, new_note};
 use crate::nodes::compute_index;
+use crate::version::version;
 use crate::watch::watch;
 
 fn main() -> ExitCode {
@@ -34,6 +36,9 @@ fn main() -> ExitCode {
         Command::Nodes => handle_nodes().map(|()| ExitCode::SUCCESS),
         Command::NextId { count, json } => handle_next_id(count, json).map(|()| ExitCode::SUCCESS),
         Command::New { command } => handle_new(command).map(|()| ExitCode::SUCCESS),
+        Command::VersionNode { id, json } => {
+            version(&id).and_then(|node| print_new_node(node, json).map(|()| ExitCode::SUCCESS))
+        }
     };
     match result {
         Ok(exit_code) => exit_code,
@@ -101,6 +106,10 @@ fn handle_new(command: NewCommand) -> Result<(), Box<dyn Error>> {
             json,
         } => (new_module(&module, &tags, import)?, json),
     };
+    print_new_node(node, json)
+}
+
+fn print_new_node(node: NewNode, json: bool) -> Result<(), Box<dyn Error>> {
     let output = if json {
         serde_json::to_string(&node)?
     } else {
@@ -148,6 +157,14 @@ enum Command {
     New {
         #[command(subcommand)]
         command: NewCommand,
+    },
+    /// Create a new version of a node and then print the new ID and path.
+    VersionNode {
+        /// The ID of the node to version.
+        id: String,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
     },
 }
 

@@ -233,7 +233,7 @@ fn format_id(number: u32) -> String {
         .collect()
 }
 
-fn positional_arguments(call: FuncCall) -> impl Iterator<Item = Expr> {
+pub fn positional_arguments(call: FuncCall) -> impl Iterator<Item = Expr> {
     call.args().items().filter_map(|argument| match argument {
         Arg::Pos(value) => Some(value),
         _ => None,
@@ -247,7 +247,7 @@ fn named_argument<'a>(call: FuncCall<'a>, name: &str) -> Option<Expr<'a>> {
     })
 }
 
-fn string_literal(value: Expr) -> Option<String> {
+pub fn string_literal(value: Expr) -> Option<String> {
     match value {
         Expr::Str(value) => Some(value.get().to_string()),
         _ => None,
