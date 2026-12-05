@@ -26,7 +26,7 @@ fn agda_stamps(root: &Path, sources: &[String]) -> AgdaStamps {
         .collect()
 }
 
-fn is_agda_source(source: &str) -> bool {
+pub fn is_agda_source(source: &str) -> bool {
     source.ends_with(".lagda.typ")
 }
 

@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use crate::agda::AgdaReport;
 use crate::build::BuildReport;
+use crate::check::CheckReport;
 use crate::compile::TypstReport;
 use crate::search::SearchReport;
 use crate::watch::WatchReport;
@@ -15,6 +16,72 @@ impl BuildReport {
         }
         if let Some(search) = &self.search {
             search.render(writer)?;
+        }
+        Ok(())
+    }
+}
+
+impl CheckReport {
+    /// Write one line per problem of the shape `path:line:column: message`,
+    /// with the line and column left out when the problem has none, sorted by
+    /// position.
+    pub fn render(&self, writer: &mut impl Write) -> io::Result<()> {
+        let mut problems: Vec<(&str, Option<usize>, Option<usize>, String)> = Vec::new();
+        for path in &self.broken {
+            problems.push((path, None, None, "syntax error".into()));
+        }
+        for duplicate in &self.duplicate_ids {
+            for (position, definition) in duplicate.definitions.iter().enumerate() {
+                let others = duplicate.definitions.iter().enumerate();
+                let others: Vec<String> = others
+                    .filter(|(other, _)| *other != position)
+                    .map(|(_, other)| format!("{}:{}", other.path, other.line))
+                    .collect();
+                let message = format!(
+                    "duplicate ID {}, also at {}",
+                    duplicate.id,
+                    others.join(", ")
+                );
+                problems.push((&definition.path, Some(definition.line), None, message));
+            }
+        }
+        for link in &self.dangling_links {
+            let message = format!("link to {}, which is no node", link.target);
+            problems.push((&link.path, Some(link.line), Some(link.column), message));
+        }
+        for transclusion in &self.dangling_transclusions {
+            let message = format!("transclusion of {}, which is no node", transclusion.target);
+            let (line, column) = (transclusion.line, transclusion.column);
+            problems.push((&transclusion.path, Some(line), Some(column), message));
+        }
+        for node in &self.dangling_supersedes {
+            let (id, supersedes) = (&node.id, &node.supersedes);
+            let message = format!("node {id} supersedes {supersedes}, which is no node");
+            problems.push((&node.path, Some(node.line), None, message));
+        }
+        for link in &self.links_outside_nodes {
+            let message = "link outside any node".into();
+            problems.push((&link.path, Some(link.line), Some(link.column), message));
+        }
+        for transclusion in &self.transclusions_outside_nodes {
+            let message = "transclusion outside any node".into();
+            let (line, column) = (transclusion.line, transclusion.column);
+            problems.push((&transclusion.path, Some(line), Some(column), message));
+        }
+        for path in &self.modules_without_node {
+            problems.push((path, None, None, "no node of taxon module".into()));
+        }
+        for module in &self.modules_with_several_nodes {
+            let message = format!("several module nodes: {}", module.ids.join(", "));
+            problems.push((&module.path, None, None, message));
+        }
+        problems.sort();
+        for (path, line, column, message) in problems {
+            write!(writer, "{path}:")?;
+            for number in [line, column].into_iter().flatten() {
+                write!(writer, "{number}:")?;
+            }
+            writeln!(writer, " {message}")?;
         }
         Ok(())
     }

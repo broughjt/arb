@@ -1,5 +1,6 @@
 mod agda;
 mod build;
+mod check;
 mod clean;
 mod compile;
 mod manifest;
@@ -18,6 +19,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 use crate::build::build;
+use crate::check::check;
 use crate::clean::clean;
 use crate::new::{NewNode, new_module, new_note};
 use crate::nodes::compute_index;
@@ -28,6 +30,7 @@ fn main() -> ExitCode {
         Command::Build => handle_build(),
         Command::Watch => watch().map(|never| match never {}),
         Command::Clean => clean().map(|()| ExitCode::SUCCESS),
+        Command::Check { json } => handle_check(json),
         Command::Nodes => handle_nodes().map(|()| ExitCode::SUCCESS),
         Command::NextId { count, json } => handle_next_id(count, json).map(|()| ExitCode::SUCCESS),
         Command::New { command } => handle_new(command).map(|()| ExitCode::SUCCESS),
@@ -44,6 +47,20 @@ fn main() -> ExitCode {
 fn handle_build() -> Result<ExitCode, Box<dyn Error>> {
     let report = build()?;
     report.render(&mut io::stdout())?;
+    Ok(if report.succeeded() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn handle_check(json: bool) -> Result<ExitCode, Box<dyn Error>> {
+    let report = check(&compute_index()?);
+    if json {
+        writeln!(io::stdout(), "{}", serde_json::to_string(&report)?)?;
+    } else {
+        report.render(&mut io::stdout())?;
+    }
     Ok(if report.succeeded() {
         ExitCode::SUCCESS
     } else {
@@ -112,6 +129,12 @@ enum Command {
     Clean,
     /// Print the nodes, links, and transclusions in the sources as JSON.
     Nodes,
+    /// Report problems in the sources.
+    Check {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the next free node IDs, one per line.
     NextId {
         /// How many consecutive IDs to print.

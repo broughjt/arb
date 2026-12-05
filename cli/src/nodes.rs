@@ -16,35 +16,37 @@ const MAX_ID: u32 = 36u32.pow(4) - 1;
 
 #[derive(Default, Serialize)]
 pub struct Index {
-    nodes: Vec<Node>,
-    links: Vec<Edge>,
-    transclusions: Vec<Edge>,
+    pub nodes: Vec<Node>,
+    pub links: Vec<Edge>,
+    pub transclusions: Vec<Edge>,
     /// The paths of sources with syntax errors
-    broken: Vec<String>,
+    pub broken: Vec<String>,
+    #[serde(skip)]
+    pub sources: Vec<String>,
 }
 
 #[derive(Serialize)]
-struct Node {
-    id: String,
+pub struct Node {
+    pub id: String,
     /// The Typst source of the title.
-    title: String,
-    taxon: String,
-    tags: Vec<String>,
-    supersedes: Option<String>,
-    path: String,
-    line: usize,
+    pub title: String,
+    pub taxon: String,
+    pub tags: Vec<String>,
+    pub supersedes: Option<String>,
+    pub path: String,
+    pub line: usize,
 }
 
-#[derive(Serialize)]
-struct Edge {
+#[derive(Clone, Serialize)]
+pub struct Edge {
     /// The innermost node containing the edge. The arb-core module rejects
     /// links or transclusions that lie outside the scope of a node, so if we
     /// discover one of those this is `None`.
-    source: Option<String>,
-    target: String,
-    path: String,
-    line: usize,
-    column: usize,
+    pub source: Option<String>,
+    pub target: String,
+    pub path: String,
+    pub line: usize,
+    pub column: usize,
 }
 
 pub fn compute_index() -> Result<Index, Box<dyn Error>> {
@@ -90,7 +92,8 @@ impl Index {
         Ok(ids.max().unwrap_or(0))
     }
 
-    fn add_source(&mut self, path: &str, text: &str) {
+    pub fn add_source(&mut self, path: &str, text: &str) {
+        self.sources.push(path.to_string());
         let syntax = parse(text);
         if syntax.diagnosis().errors {
             self.broken.push(path.to_string());
