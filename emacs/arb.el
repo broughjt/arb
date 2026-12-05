@@ -1,26 +1,11 @@
 ;;; -*- lexical-binding: t; -*-
 
-(require 'calc)
 (require 'seq)
 (require 'subr-x)
 (require 'treesit)
 
 (defconst arb--project-marker "arb.toml"
   "The manifest, at the root of an arb project.")
-
-;;; Base-36 ids (shared namespace across notes and subnodes)
-
-(defun arb--base36-parse (s)
-  "Parse base-36 string S into an integer."
-  (math-read-number (concat "36#" s)))
-
-(defun arb--base36-format (n)
-  "Format integer N as a zero-padded four-digit base-36 string."
-  (let* ((calc-number-radix 36)
-         (digits (downcase (substring (math-format-number n) 3 nil))))
-    (if (< (length digits) 4)
-        (concat (make-string (- 4 (length digits)) ?0) digits)
-      digits)))
 
 ;;; Project discovery and config
 
@@ -34,6 +19,30 @@ inside an arb project."
       (user-error "Not inside an arb project (no %s in this or any parent directory)"
                   arb--project-marker))
     (file-name-as-directory (expand-file-name root))))
+
+;;; Calling arb
+
+(defun arb--call (root &rest arguments)
+  "Run the `arb' program in ROOT with ARGUMENTS and return its parsed JSON.
+ARGUMENTS should include `--json'.  Objects are returned as alists and
+arrays as lists.  Signal a `user-error' with what arb printed when it fails.
+
+The output goes to a buffer that is never current, since `exec-path' can
+be local to the buffer the command was run from, as it is with envrc."
+  (let ((output (generate-new-buffer " *arb*" t)))
+    (unwind-protect
+        (let* ((default-directory root)
+               (status (apply #'call-process "arb" nil output nil arguments)))
+          (with-current-buffer output
+            (unless (eq status 0)
+              (user-error "%s" (string-trim (buffer-string))))
+            (goto-char (point-min))
+            (json-parse-buffer :object-type 'alist :array-type 'list)))
+      (kill-buffer output))))
+
+(defun arb--next-id (root)
+  "Return the next free node id in ROOT."
+  (car (arb--call root "next-id" "--json")))
 
 (defun arb--toml-string-value (node)
   "Return the value of TOML string NODE, a one-line string without escapes."
@@ -359,10 +368,7 @@ must agree on `**'."
 (defun arb--source-files (&optional root)
   "Return the list of note source files to scan for ROOT.
 Source globs are read from the manifest.  Hidden files and files in hidden
-directories are left out, as the `arb' program leaves them out.
-
-TODO: Ask `arb sources' instead of globbing here, once arb starts fast
-enough to run on every command."
+directories are left out, as the `arb' program leaves them out."
   (let ((root (arb--project-root root)))
     (delete-dups
      (sort
@@ -379,15 +385,6 @@ enough to run on every command."
   "Scan all note sources and return a flat list of node plists.
 Each plist has :id, :title, :taxon, :file, :pos, and :kind."
   (apply #'append (mapcar #'arb--scan-file (arb--source-files root))))
-
-(defun arb--next-id (&optional root)
-  "Return the next free four-digit base-36 id across all nodes in ROOT."
-  (let ((highest 0))
-    (dolist (node (arb-nodes root))
-      (let ((id (plist-get node :id)))
-        (when (string-match-p "\\`[0-9a-z]\\{4\\}\\'" id)
-          (setq highest (max highest (arb--base36-parse id))))))
-    (arb--base36-format (1+ highest))))
 
 ;;; Completion
 
@@ -513,108 +510,6 @@ encloses its declaration through the end of its body."
   (seq-find (lambda (node) (equal (plist-get node :id) id))
             (arb-nodes (or root (arb--project-root)))))
 
-(defun arb--with-leading-hash-start (pos)
-  "Return POS adjusted left to include a preceding Typst `#', if present."
-  (if (and (> pos (point-min)) (eq (char-before pos) ?#))
-      (1- pos)
-    pos))
-
-(defun arb--treesit-parent-of-type (node type)
-  "Return NODE's nearest parent whose tree-sitter type is TYPE."
-  (let ((parent (treesit-node-parent node))
-        (found nil))
-    (while (and parent (not found))
-      (if (string= (treesit-node-type parent) type)
-          (setq found parent)
-        (setq parent (treesit-node-parent parent))))
-    found))
-
-(defun arb--version-arg-sources (call)
-  "Return CALL's named argument source strings, except `supersedes'."
-  (when-let* ((group (arb--treesit-call-group call)))
-    (delq nil
-          (mapcar (lambda (child)
-                    (when (string= (treesit-node-type child) "tagged")
-                      (let ((field (treesit-node-child-by-field-name child "field")))
-                        (unless (and field
-                                     (string= (arb--treesit-node-text field)
-                                              "supersedes"))
-                          (arb--treesit-node-text child)))))
-                  (arb--treesit-named-children group)))))
-
-(defun arb--version-node-source-info (node)
-  "Return source/range details for NODE's definition."
-  (let ((id (plist-get node :id))
-        (file (plist-get node :file))
-        found)
-    (with-current-buffer (find-file-noselect file)
-      (save-excursion
-        (save-restriction
-          (widen)
-          (dolist (entry (arb--treesit-node-calls))
-            (pcase-let ((`(,call . ,kind) entry))
-              (let ((plist (arb--treesit-node-plist call kind file)))
-                (when (and (not found) (equal (plist-get plist :id) id))
-                  (let* ((head (arb--treesit-call-head call))
-                         (args (arb--treesit-arguments call))
-                         (title-node (nth 1 args))
-                         (body-node (arb--treesit-call-body call))
-                         (head-start (treesit-node-start head))
-                         (definition-start (arb--with-leading-hash-start head-start))
-                         (definition-end (treesit-node-end call))
-                         (show-node (and (eq kind 'note)
-                                         (arb--treesit-parent-of-type call "show")))
-                         (show-start (and show-node
-                                          (arb--with-leading-hash-start
-                                           (treesit-node-start show-node))))
-                         (show-end (and show-node (treesit-node-end show-node))))
-                    (setq found
-                          (list :buffer (current-buffer)
-                                :file file
-                                :kind kind
-                                :id id
-                                :title-source (and title-node
-                                                   (arb--treesit-node-text title-node))
-                                :arg-sources (arb--version-arg-sources call)
-                                :body-source (and body-node
-                                                  (arb--treesit-node-text body-node))
-                                :definition-start (or show-start definition-start)
-                                :definition-end (or show-end definition-end)
-                                :call-start definition-start
-                                :call-end definition-end))))))))))
-    (unless found
-      (user-error "Could not find node %s in %s" id file))
-    found))
-
-(defun arb--version-format-items (id title-source arg-sources old-id)
-  "Return formatted call items for a new version of OLD-ID with ID."
-  (append (list (format "\"%s\"" id) title-source)
-          arg-sources
-          (list (format "supersedes: \"%s\"" old-id))))
-
-(defun arb--version-format-show (id title-source arg-sources old-id)
-  "Return a `#show: node.with' source block for a new version."
-  (concat "#show: node.with(\n  "
-          (string-join (arb--version-format-items id title-source arg-sources old-id)
-                       ",\n  ")
-          "\n)"))
-
-(defun arb--version-body-point-offset (header body-source)
-  "Return the point offset into HEADER + BODY-SOURCE for editing the body."
-  (let ((offset (1+ (length header))))
-    (when (and (> (length body-source) 1)
-               (eq (aref body-source 1) ?\n))
-      (setq offset (1+ offset)))
-    offset))
-
-(defun arb--version-next-ids (root count)
-  "Return COUNT fresh consecutive ids in ROOT."
-  (let ((first (arb--base36-parse (arb--next-id root)))
-        ids)
-    (dotimes (i count)
-      (push (arb--base36-format (+ first i)) ids))
-    (nreverse ids)))
-
 (defun arb--file-in-directory-p (file directory)
   "Return non-nil when FILE is in DIRECTORY."
   (file-in-directory-p (file-truename file) (file-truename directory)))
@@ -623,197 +518,44 @@ encloses its declaration through the end of its body."
   "Return Barb's source directory in ROOT."
   (file-name-as-directory (expand-file-name "subtrees/barb/source" root)))
 
-(defun arb--barb-live-subnode-p (node root)
-  "Return non-nil when NODE is a live Barb subnode."
-  (let* ((file (plist-get node :file))
-         (source (arb--barb-source-root root))
-         (scratch (expand-file-name "Scratch" source)))
-    (and (eq (plist-get node :kind) 'subnode)
-         (arb--file-in-directory-p file source)
-         (not (arb--file-in-directory-p file scratch)))))
-
-(defun arb--top-level-note-p (node root)
-  "Return non-nil when NODE is a top-level note under notes/."
-  (and (eq (plist-get node :kind) 'note)
-       (arb--file-in-directory-p
-        (plist-get node :file)
-        (expand-file-name "notes" root))))
-
 (defun arb--barb-module-path (live-file root)
   "Return the Agda module path for LIVE-FILE under Barb source."
   (let* ((relative (file-relative-name live-file (arb--barb-source-root root)))
          (without-ext (replace-regexp-in-string "\\.lagda\\.typ\\'" "" relative)))
     (replace-regexp-in-string "/" "." without-ext)))
 
-(defun arb--barb-scratch-file (live-file root)
-  "Return the Scratch mirror file path for LIVE-FILE."
-  (expand-file-name (file-relative-name live-file (arb--barb-source-root root))
-                    (expand-file-name "Scratch" (arb--barb-source-root root))))
-
-(defun arb--barb-open-import-lines (live-file)
-  "Return all Agda `open import' lines in LIVE-FILE."
-  (with-temp-buffer
-    (insert-file-contents live-file)
-    (goto-char (point-min))
-    (let (lines)
-      (while (re-search-forward "^open import .+$" nil t)
-        (push (match-string-no-properties 0) lines))
-      (nreverse lines))))
-
-(defun arb--barb-module-file (module root)
-  "Return the source file for the Agda MODULE under Barb source in ROOT."
-  (expand-file-name (concat (replace-regexp-in-string "\\." "/" module)
-                            ".lagda.typ")
-                    (arb--barb-source-root root)))
-
-(defun arb--barb-module-header (id module)
-  "Return the source of a module node with ID for MODULE, up to its imports."
-  (format (concat "#import \"@local/notes:0.1.0\": *\n"
-                  "#import \"/hott.typ\": *\n\n"
-                  "#show: node.with(\n"
-                  "  \"%s\",\n"
-                  "  [`%s`],\n"
-                  "  taxon: \"module\"\n"
-                  ")\n\n"
-                  "```agda\n"
-                  "module %s where\n\n")
-          id module module))
-
-(defun arb--barb-create-scratch-file (scratch-file scratch-id module imports)
-  "Create SCRATCH-FILE with SCRATCH-ID, MODULE, and IMPORTS."
-  (make-directory (file-name-directory scratch-file) t)
-  (with-temp-file scratch-file
-    (insert (arb--barb-module-header scratch-id (concat "Scratch." module)))
-    (when imports
-      (insert (string-join imports "\n") "\n"))
-    (insert "```\n\n")))
-
-(defun arb--barb-add-aggregator-import (root scratch-module)
-  "Ensure Barb.lagda.typ imports SCRATCH-MODULE."
-  (let ((file (expand-file-name "Barb.lagda.typ" (arb--barb-source-root root)))
-        (line (concat "import " scratch-module)))
-    (with-current-buffer (find-file-noselect file)
-      (save-excursion
-        (save-restriction
-          (widen)
-          (goto-char (point-min))
-          (unless (re-search-forward (concat "^" (regexp-quote line) "$") nil t)
-            (goto-char (point-min))
-            (let (imports beg end)
-              (while (re-search-forward "^import Scratch\\..+$" nil t)
-                (unless beg
-                  (setq beg (line-beginning-position)))
-                (setq end (line-end-position))
-                (push (match-string-no-properties 0) imports))
-              (push line imports)
-              (setq imports (sort (delete-dups imports) #'string<))
-              (if (and beg end)
-                  (progn
-                    (delete-region beg end)
-                    (goto-char beg)
-                    (insert (string-join imports "\n")))
-                (goto-char (point-max))
-                (unless (bolp) (insert "\n"))
-                (insert line))))))
-      (let ((make-backup-files nil))
-        (save-buffer)))))
-
-(defun arb--append-node-source (file source)
-  "Append SOURCE as a node block to FILE."
-  (with-current-buffer (find-file-noselect file)
-    (save-excursion
-      (goto-char (point-max))
-      (unless (bolp) (insert "\n"))
-      (unless (looking-back "\n\n" nil) (insert "\n"))
-      (insert source)
-      (unless (bolp) (insert "\n"))
-      (let ((make-backup-files nil))
-        (save-buffer)))))
-
-(defun arb--version-non-barb-note (node root)
-  "Create a new top-level version of NODE in ROOT."
-  (let* ((old-id (plist-get node :id))
-         (new-id (car (arb--version-next-ids root 1)))
-         (info (arb--version-node-source-info node))
-         (path (expand-file-name (concat new-id ".typ")
-                                 (expand-file-name "notes" root)))
-         (show-source (arb--version-format-show
-                       new-id
-                       (plist-get info :title-source)
-                       (plist-get info :arg-sources)
-                       old-id)))
-    (when (file-exists-p path)
-      (user-error "Note file already exists: %s" path))
-    (let (body-start)
-      (with-current-buffer (plist-get info :buffer)
-        (let ((prelude (buffer-substring-no-properties
-                        (point-min) (plist-get info :definition-start)))
-              (body (buffer-substring-no-properties
-                     (plist-get info :definition-end) (point-max))))
-          (setq body-start (+ (point-min) (length prelude) (length show-source)))
-          (with-temp-file path
-            (insert prelude show-source body))))
-      (find-file path)
-      (goto-char body-start))
-    (message "arb: created %s superseding %s" new-id old-id)))
-
-(defun arb--version-barb-subnode (node root)
-  "Create a new live Barb version of subnode NODE in ROOT."
-  (let* ((old-id (plist-get node :id))
-         (live-file (plist-get node :file))
-         (scratch-file (arb--barb-scratch-file live-file root))
-         (scratch-exists (file-exists-p scratch-file))
-         (ids (arb--version-next-ids root (if scratch-exists 1 2)))
-         (new-id (car ids))
-         (scratch-id (cadr ids))
-         (module (arb--barb-module-path live-file root))
-         (scratch-module (concat "Scratch." module))
-         (info (arb--version-node-source-info node))
-         (old-source (with-current-buffer (plist-get info :buffer)
-                       (buffer-substring-no-properties
-                        (plist-get info :call-start)
-                        (plist-get info :call-end))))
-         (body-source (plist-get info :body-source))
-         (new-header (concat "#subnode(\n  "
-                             (string-join
-                              (arb--version-format-items
-                               new-id
-                               (plist-get info :title-source)
-                               (plist-get info :arg-sources)
-                               old-id)
-                              ",\n  ")
-                             "\n)"))
-         (new-source (concat new-header body-source))
-         (point-offset (arb--version-body-point-offset new-header body-source)))
-    (unless scratch-exists
-      (arb--barb-create-scratch-file
-       scratch-file scratch-id module (arb--barb-open-import-lines live-file)))
-    (arb--barb-add-aggregator-import root scratch-module)
-    (arb--append-node-source scratch-file old-source)
-    (with-current-buffer (plist-get info :buffer)
-      (goto-char (plist-get info :call-start))
-      (delete-region (plist-get info :call-start) (plist-get info :call-end))
-      (insert new-source)
-      (let ((make-backup-files nil))
-        (save-buffer))
-      (goto-char (+ (plist-get info :call-start) point-offset))
-      (switch-to-buffer (current-buffer)))
-    (message "arb: created %s superseding %s; moved %s to %s"
-             new-id old-id old-id scratch-file)))
+(defun arb--version-files (file root)
+  "Return the files `arb version-node' may write for a node in FILE.
+For a Barb source these are FILE, its Scratch mirror and Barb.lagda.typ."
+  (let ((source (arb--barb-source-root root)))
+    (if (arb--file-in-directory-p file source)
+        (list file
+              (expand-file-name (file-relative-name file source)
+                                (expand-file-name "Scratch" source))
+              (expand-file-name "Barb.lagda.typ" source))
+      (list file))))
 
 (defun arb-version-node (node)
-  "Create the next version of NODE and visit the new version's body."
+  "Create the next version of NODE with `arb version-node' and visit it.
+The program works on saved files, so first save the buffers visiting the
+files it may write, without asking, and revert them afterwards."
   (interactive (list (arb--read-node "Version node: ")))
-  (let ((root (arb--project-root)))
-    (cond
-     ((arb--barb-live-subnode-p node root)
-      (arb--version-barb-subnode node root))
-     ((arb--top-level-note-p node root)
-      (arb--version-non-barb-note node root))
-     (t
-      (user-error "Don't know how to version node %s in %s"
-                  (plist-get node :id)
-                  (file-relative-name (plist-get node :file) root))))))
+  (let* ((root (arb--project-root))
+         (old-id (plist-get node :id))
+         (files (arb--version-files (plist-get node :file) root))
+         (buffers (delq nil (mapcar #'find-buffer-visiting files))))
+    (dolist (buffer buffers)
+      (with-current-buffer buffer
+        (when (buffer-modified-p)
+          (let ((make-backup-files nil))
+            (save-buffer)))))
+    (let ((id (alist-get 'id (arb--call root "version-node" "--json" old-id))))
+      (dolist (buffer buffers)
+        (with-current-buffer buffer
+          (revert-buffer t t t)))
+      (arb--visit (or (arb--node-by-id id root)
+                      (error "Could not find the new node %s" id)))
+      (message "arb: created %s superseding %s" id old-id))))
 
 ;;; Commands
 
@@ -858,16 +600,8 @@ bare `#link-node(\"id\")'."
   "Create a new note under notes/ titled TITLE and visit it."
   (interactive "sNote title: ")
   (let* ((root (arb--project-root))
-         (id (arb--next-id root))
-         (dir (expand-file-name "notes" root))
-         (path (expand-file-name (concat id ".typ") dir)))
-    (when (file-exists-p path)
-      (user-error "Note file already exists: %s" path))
-    (with-temp-file path
-      (insert (format (concat "#import \"@local/notes:0.1.0\": *\n\n"
-                              "#show: node.with(\"%s\", [%s])\n\n")
-                      id title)))
-    (find-file path)
+         (new (arb--call root "new" "note" "--json" "--" title)))
+    (find-file (expand-file-name (alist-get 'path new) root))
     (goto-char (point-max))))
 
 (defun arb-insert-subnode (title)
@@ -897,19 +631,11 @@ imports go.  The new module is not added to Barb.lagda.typ."
                           (string-match "\\`\\(.*\\.\\)[^.]+\\'" current)
                           (match-string 1 current))))
      (list (read-string "Barb module: " namespace))))
-  (unless (string-match-p "\\`[^.[:space:]/]+\\(?:\\.[^.[:space:]/]+\\)*\\'"
-                          module)
-    (user-error "Not a module name: %s" module))
   (let* ((root (arb--project-root))
-         (path (arb--barb-module-file module root))
-         (header (arb--barb-module-header (arb--next-id root) module)))
-    (when (file-exists-p path)
-      (user-error "Module file already exists: %s" path))
-    (make-directory (file-name-directory path) t)
-    (with-temp-file path
-      (insert header "```\n"))
-    (find-file path)
-    (goto-char (length header))))
+         (new (arb--call root "new" "module" "--json" "--" module)))
+    (find-file (expand-file-name (alist-get 'path new) root))
+    (goto-char (point-min))
+    (re-search-forward "^module .* where\n")))
 
 ;;; Indentation
 
