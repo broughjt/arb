@@ -49,7 +49,9 @@ pub fn watch() -> Result<Infallible, Box<dyn Error>> {
     fs::create_dir(&workspace)?;
 
     let mut world = SiteWorld::new(root, "/build/watch")?;
-    let server = HttpServer::new("site.typ", None, true).map_err(String::from)?;
+    // Not typst-kit's live reload, which holds an event stream open in every
+    // tab (see `RELOAD_WORKER`).
+    let server = HttpServer::new("site.typ", None, false).map_err(String::from)?;
     let mut watcher = Watcher::new(None).map_err(String::from)?;
     let mut site = None;
     let mut agda = None;
@@ -113,6 +115,43 @@ pub fn watch() -> Result<Infallible, Box<dyn Error>> {
     }
 }
 
+/// The path the reload worker is served at.
+const RELOAD_WORKER_ROUTE: &str = "/__reload.js";
+
+/// Reloads every tab when the server sends a `reload` event on `/__events`,
+/// which typst-kit's server does whenever its router is replaced.
+///
+/// A browser allows only six HTTP/1.1 connections to a host, and an open event
+/// stream holds one of them. If each tab opened its own, as with typst-kit's
+/// live reload, six tabs would starve every other request, including the
+/// seventh tab's page. So one shared worker holds the only stream and tells the
+/// tabs over a broadcast channel.
+const RELOAD_WORKER: &str = r#"const channel = new BroadcastChannel("arb-reload");
+new EventSource("/__events").addEventListener("reload", () =>
+  channel.postMessage("reload"),
+);
+"#;
+
+/// Injected into each page. Without shared workers (Chrome on Android), the
+/// tab falls back to its own event stream.
+const RELOAD_SCRIPT: &str = r#"<script>
+if (typeof SharedWorker === "undefined") {
+  new EventSource("/__events").addEventListener("reload", () => location.reload());
+} else {
+  new BroadcastChannel("arb-reload").addEventListener("message", () => location.reload());
+  new SharedWorker("/__reload.js");
+}
+</script>"#;
+
+fn inject_reload_script(html: &str) -> String {
+    let position = html.rfind("</body>").unwrap_or(html.len());
+    let mut injected = String::with_capacity(html.len() + RELOAD_SCRIPT.len());
+    injected.push_str(&html[..position]);
+    injected.push_str(RELOAD_SCRIPT);
+    injected.push_str(&html[position..]);
+    injected
+}
+
 fn router(
     files: &VirtualFs,
     index: Vec<SyntheticFile>,
@@ -127,6 +166,9 @@ fn router(
         site.insert(path, Bytes::new(file.contents));
     }
     move |route| {
+        if route == RELOAD_WORKER_ROUTE {
+            return Some(HttpBody::Raw(Bytes::from_string(RELOAD_WORKER)));
+        }
         // agda-annotate's `types/` is read from disk. Its files are not nested,
         // so a name with no `/` cannot leave the directory unless it is `..`.
         if let Some(name) = route.strip_prefix("/types/") {
@@ -137,7 +179,7 @@ fn router(
         }
         let contents = site.get(route)?;
         Some(if route.ends_with(".html") {
-            HttpBody::Html(contents.as_str().ok()?.to_owned())
+            HttpBody::Html(inject_reload_script(contents.as_str().ok()?))
         } else {
             HttpBody::Raw(contents.clone())
         })
