@@ -466,10 +466,19 @@ export function initPopovers(): void {
     scheduleHide();
   });
 
+  // Only keyboard focus shows a card. A click also focuses its link, and the
+  // browser focuses it again on returning to the tab, where no `mouseout`
+  // would ever hide the card.
   document.addEventListener("focusin", (event) => {
     const link = linkFrom(event.target);
-    if (link === null) hide();
+    if (link === null || !link.matches(":focus-visible")) hide();
     else if (link !== activeLink) scheduleShow(link);
+  });
+
+  // The pointer can leave a link without a `mouseout` while the tab is hidden,
+  // as after opening the link in a new tab.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) hide();
   });
 
   document.addEventListener("keydown", (event) => {
