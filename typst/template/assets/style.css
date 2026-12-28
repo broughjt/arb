@@ -277,7 +277,8 @@ figcaption {
   margin-block-start: 0.15em;
 }
 
-.node-mainmatter li > :is(ul, ol) {
+.node-mainmatter li > :is(ul, ol),
+.node-mainmatter li > .enum > ol {
   margin-block: 0.2em 0.35em;
 }
 
@@ -287,6 +288,67 @@ ol li ol {
 
 ol li ol li ol {
   list-style-type: lower-roman;
+}
+
+/* The template sets the counter style of an enum with its own numbering on a
+   wrapper around the list. */
+.enum > ol {
+  list-style-type: inherit;
+}
+
+@counter-style decimal-paren {
+  system: extends decimal;
+  suffix: ") ";
+}
+
+@counter-style decimal-parens {
+  system: extends decimal;
+  prefix: "(";
+  suffix: ") ";
+}
+
+@counter-style lower-alpha-paren {
+  system: extends lower-alpha;
+  suffix: ") ";
+}
+
+@counter-style lower-alpha-parens {
+  system: extends lower-alpha;
+  prefix: "(";
+  suffix: ") ";
+}
+
+@counter-style upper-alpha-paren {
+  system: extends upper-alpha;
+  suffix: ") ";
+}
+
+@counter-style upper-alpha-parens {
+  system: extends upper-alpha;
+  prefix: "(";
+  suffix: ") ";
+}
+
+@counter-style lower-roman-paren {
+  system: extends lower-roman;
+  suffix: ") ";
+}
+
+@counter-style lower-roman-parens {
+  system: extends lower-roman;
+  prefix: "(";
+  suffix: ") ";
+}
+
+@counter-style upper-roman-paren {
+  system: extends upper-roman;
+  suffix: ") ";
+}
+
+@counter-style upper-roman-parens {
+  system: extends upper-roman;
+  prefix: "(";
+  suffix: ") ";
 }
 
 /* Blockquotes */

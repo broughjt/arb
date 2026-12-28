@@ -229,6 +229,47 @@
 
 #let node-title-text(node) = content-to-text(node.title)
 
+// Lists
+
+// The CSS counter styles for the `numbering` patterns of enums. Those that CSS
+// does not define itself are defined in `style.css`.
+#let enum-counter-styles = {
+  let counters = (
+    "1": "decimal",
+    "a": "lower-alpha",
+    "A": "upper-alpha",
+    "i": "lower-roman",
+    "I": "upper-roman",
+  )
+  for (symbol, style) in counters {
+    (symbol + ".": style)
+    (symbol + ")": style + "-paren")
+    ("(" + symbol + ")": style + "-parens")
+  }
+}
+
+// Typst's HTML export drops the numbering of an enum, so we pass it on to the
+// stylesheet. The default numbering is left alone, since the stylesheet varies
+// it with the nesting depth.
+#let render-enum(it) = {
+  if it.numbering == "1." {
+    it
+  } else {
+    assert(
+      type(it.numbering) == str and it.numbering in enum-counter-styles,
+      message: "unsupported enum numbering "
+        + repr(it.numbering)
+        + "; expected one of "
+        + enum-counter-styles.keys().map(repr).join(", "),
+    )
+    html.div(
+      class: "enum",
+      style: "list-style-type: " + enum-counter-styles.at(it.numbering),
+      it,
+    )
+  }
+}
+
 // Render callbacks
 
 #let render-link(target, body, metadata) = {
@@ -291,6 +332,7 @@
         }
       }
       #show figure: it => html.figure(class: "typst", html.frame(it.body))
+      #show enum: render-enum
       #show raw.where(lang: "agda"): it => render-agda-block(node-page.agda-blocks, it)
 
       #body
