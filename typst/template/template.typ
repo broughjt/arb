@@ -1,6 +1,6 @@
 #import "model.typ": node-href, theorem-kinds
 #import "citations.typ": cite-group, references
-#import "agda.typ": render-agda-block
+#import "agda.typ": count-agda-body, render-agda-block
 
 // Links
 
@@ -333,8 +333,9 @@
       }
       #show figure: it => html.figure(class: "typst", html.frame(it.body))
       #show enum: render-enum
-      #show raw.where(lang: "agda"): it => render-agda-block(node-page.agda-blocks, it)
+      #show raw.where(lang: "agda"): it => render-agda-block(id, node-page.agda-blocks, it)
 
+      #count-agda-body(id, node-page.agda-blocks)
       #body
     ]
     #if backmatter.references.len() > 0 {
@@ -404,8 +405,13 @@
         aria-label: "Transcluded node metadata",
       )
       #html.div(class: "transclusion-body")[
-        #show raw.where(lang: "agda"): it => render-agda-block(target-page.agda-blocks, it)
+        #show raw.where(lang: "agda"): it => render-agda-block(
+          target-node.id,
+          target-page.agda-blocks,
+          it,
+        )
 
+        #count-agda-body(target-node.id, target-page.agda-blocks)
         #body
       ]
     ]

@@ -41,7 +41,8 @@
 }
 
 // Returns a dictionary from module name to a dictionary from the trimmed text
-// of each of the module's blocks to its rendered content.
+// of each of the module's blocks to the rendered content of the blocks with
+// that text, in the order of the file. Nearly always there is one.
 //
 // Blocks are rendered here, once each, and not in the show rule, because the
 // result is passed to every page's render: Typst hashes content cheaply, but
@@ -57,15 +58,10 @@
     let blocks = (:)
     for tokens in annotations.blocks {
       let text = tokens.map(token => token.s).join().trim()
-      if text in blocks {
-        panic(
-          "the Agda module " + name + " has two blocks with the same text, "
-            + "and blocks are matched with their annotations by text",
-        )
-      }
-      blocks.insert(text, html.pre(class: "Agda", html.code(
+      let rendered = html.pre(class: "Agda", html.code(
         tokens.map(token => render-agda-token(module-nodes, token)).join(),
-      )))
+      ))
+      blocks.insert(text, blocks.at(text, default: ()) + (rendered,))
     }
     modules.insert(name, blocks)
   }
@@ -73,8 +69,8 @@
 }
 
 // Returns a dictionary from the id of each node in an Agda module to the
-// rendered blocks of that module, keyed by their text. A node belongs to the
-// module whose source file it is in.
+// rendered blocks of that module, keyed by their text, each an array. A node
+// belongs to the module whose source file it is in.
 #let collect-agda-blocks(site, annotations-path) = {
   let path-modules = (:)
   for (name, annotations) in json(annotations-path) {
@@ -107,7 +103,56 @@
   node-modules.pairs().map(((id, module)) => (id, modules.at(module))).to-dict()
 }
 
-// The body of the show rule for Agda raw blocks, given the blocks of the
-// enclosing node. A block without annotations is left as it is, which happens
-// when the annotations are older than the source.
-#let render-agda-block(blocks, it) = blocks.at(it.text.trim(), default: it)
+// The counters that tell blocks with the same text apart: how many times the
+// body of a node has been rendered, and how many blocks with a given text
+// those renderings have held.
+#let _agda-bodies(id) = counter("arb-agda-body:" + id)
+#let _agda-occurrences(id, text) = counter("arb-agda-block:" + id + ":" + text)
+
+// Whether some text is that of several blocks of the module, given the blocks
+// of one of its nodes.
+#let has-repeated-agda-blocks(blocks) = blocks.values().any(found => found.len() > 1)
+
+// Counts one rendering of the body of the node `id`. It goes before the body
+// wherever the body is rendered, and is nothing unless the node's module has
+// blocks with the same text.
+#let count-agda-body(id, blocks) = if has-repeated-agda-blocks(blocks) {
+  _agda-bodies(id).step()
+}
+
+// The body of the show rule for Agda raw blocks, given the id of the node
+// whose body the block is in and the blocks of that node's module. A block
+// without annotations is left as it is, which happens when the annotations
+// are older than the source.
+//
+// Blocks are matched with their annotations by text. When several blocks of a
+// module have the same text, they are matched in order, which is sound only
+// if one node's body holds all of them: a body is always rendered whole, so
+// its blocks with that text come in the order of the file, over and over. A
+// subnode's page shows the subnode's blocks without the rest of the file, so
+// blocks with the same text in two nodes of a module cannot be told apart,
+// and the check below refuses them.
+#let render-agda-block(id, blocks, it) = {
+  let text = it.text.trim()
+  let found = blocks.at(text, default: ())
+  if found.len() == 0 {
+    it
+  } else if found.len() == 1 {
+    found.first()
+  } else {
+    let occurrences = _agda-occurrences(id, text)
+    context {
+      let bodies = _agda-bodies(id).final().first()
+      if occurrences.final().first() != bodies * found.len() {
+        panic(
+          "the Agda module of node " + id + " has " + str(found.len())
+            + " blocks with the same text, and they are not all in the body "
+            + "of that node: blocks are matched with their annotations by "
+            + "text, and those with the same text by their order in one body",
+        )
+      }
+      found.at(calc.rem(occurrences.get().first(), found.len()))
+    }
+    occurrences.step()
+  }
+}

@@ -193,7 +193,8 @@
 //   template nodes sorted by id. Related nodes are direct link targets that are
 //   not references. References are the reference nodes linked from the node or
 //   anything it reflexive-transitively transcludes.
-// - `agda-blocks`: the rendered Agda blocks of the node's module, by their text
+// - `agda-blocks`: the rendered Agda blocks of the node's module, by their text,
+//   an array for each text
 #let collect-node-pages(site, agda-blocks) = {
   let versions = _collect-versions(site)
 
